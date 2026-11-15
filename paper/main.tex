@@ -386,8 +386,8 @@ Three interventions show what it relies on.
 \end{itemize}
 The CNN does not track the incoming ball; it predicts where the ball will come back from the rally it has
 just seen. Against the built-in opponent this is a good bet: in the games of every model that wins fog +
-hidden paddle, 74--95\% of the balls arrive within 4\,px of their usual height (in losing models' games,
-11--56\%; we cannot tell cause from effect), and the CNN's paddle waits near that height (its spread at
+hidden paddle, 74--95\% of the balls arrive within 4\,px of their usual height (in the games of models that
+lose, 11--56\%, and 71\% for the CNN seed that wins 43\% of its games; we cannot tell cause from effect), and the CNN's paddle waits near that height (its spread at
 arrival is 3--5\,px in the winning seeds). Rallies alone do not decide the strategy: the LSTM's and the
 attention agent's are as regular, yet their play collapses without the incoming ball. They use what they
 see and remember; the CNN, which cannot remember, uses the regularity. The fog + hidden paddle view can
@@ -470,8 +470,9 @@ simple curriculum \citep{bengio2009curriculum}.
     one non-finite loss (Section~\ref{sec:learning}). Every restart is recorded in the training logs.
 \end{itemize}
 
-\paragraph{Availability and compute.} Code, analysis scripts and the data behind every figure are in the
-project repository (\url{https://github.com/WindyITS/ppo_atari}). Every model was trained on one NVIDIA RTX
+\paragraph{Availability and compute.} The code and every training and analysis script are in the project
+repository (\url{https://github.com/WindyITS/ppo_atari}); the trained models and the data behind every
+figure are available from the authors. Every model was trained on one NVIDIA RTX
 3070 (8\,GB); a 15M-step run takes about 16 hours with six runs sharing the GPU.
 
 \section{Conclusion}

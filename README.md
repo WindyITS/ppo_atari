@@ -46,12 +46,14 @@ uv run pytest
 | `cnn` (default) | 4 stacked 84x84 frames | none beyond the 4 frames | CleanRL `ppo_atari.py` |
 | `lstm` | 1 84x84 frame | LSTM (128 units) over the whole episode | CleanRL `ppo_atari_lstm.py` |
 | `attn_lstm` | 1 84x84 frame | LSTM (128 units) that reads the frame through spatial attention | Mott et al. 2019, simplified |
+| `attn_lstm_wide` | 1 84x84 frame | the same, at the LSTM agent's size (the paper's attention agent) | size control of `attn_lstm` |
 
 | `--arch` | Parameters | Image to LSTM |
 |---|---|---|
 | `cnn` | 1,687,719 | (no LSTM) whole frame flattened to 512 features |
 | `lstm` | 2,007,591 | whole frame flattened to 512 features |
 | `attn_lstm` | 225,959 | weighted read of the 7x7 conv map, 128 numbers |
+| `attn_lstm_wide` | 1,984,551 | weighted read of the 7x7 conv map (8 heads x 320), then a 512-unit ReLU layer |
 
 ### Attention + LSTM (`attn_lstm`)
 
@@ -72,6 +74,14 @@ Agents*, simplified. Each step:
 with cells in row-major order (row = y, column = x), for analysing where the agent looks. Each cell of
 the 7x7 map summarises an overlapping 36x36-pixel patch, with centres 8 pixels apart. The model is much
 smaller than the other two because it drops the 3136-to-512 dense layer; keep this in mind when comparing.
+
+### Wide attention + LSTM (`attn_lstm_wide`), the paper's attention agent
+
+The same design with more attention capacity, so that it has about as many parameters as `lstm` (1.98M
+against 2.01M) and the same 128-unit memory: 8 heads, keys of 64 numbers, values of 320 numbers with a ReLU
+(without it, linear values, the weighted mean and a linear layer would collapse into one linear map), and a
+512-unit ReLU layer between the readout (8 x 320 = 2,560 numbers) and the LSTM. Since 2026-11-13 the paper
+uses only this attention agent; `attn_lstm` stays in the code and in the research report's history.
 
 All three use the same Nature CNN convolutions, PPO hyperparameters and collection rule.
 Each batch, **16 games** each play **256 steps** (`--num-envs`, `--num-steps`), 4,096 steps in total, all with
