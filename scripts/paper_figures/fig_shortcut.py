@@ -1,11 +1,13 @@
-"""Figure `shortcut`: the opponent-paddle shortcut survives the fog (E5c, analysis/enemy_shift.jsonl).
+"""Figure `shortcut` (Fig. 3, fig:shortcut; results/figures/shortcut.pdf): the agents follow the
+opponent's paddle, with or without fog.
 
-    uv run python scripts/paper_figures/fig_shortcut.py      # -> paper/figures/shortcut.pdf
+    uv run python scripts/paper_figures/fig_shortcut.py
 
-Every incoming flight is replayed with the opponent paddle the model sees moved by d px (the game is untouched).
-y: share of those flights whose ball the agent returns. (a) models trained on Clean, (b) on Fog. Lines: mean over
-the three scratch seeds; dots: the seeds. The curriculum Fog models are left out of the plot (their lines
-lie on the scratch ones and clutter panel b); their numbers are in paper/numbers/shortcut_cnn.md.
+Source: results/analysis/enemy_shift.jsonl. Every incoming flight is replayed with the opponent paddle the model
+sees moved by d px (the game is untouched). y: share of those flights whose ball the agent returns. (a) models
+trained on Clean, (b) on Fog. Lines: mean over the three scratch seeds; dots: the seeds. The curriculum Fog models
+are left out of the plot (their lines lie on the scratch ones and clutter panel b); numbers_text.py prints the
+range over all 18 Fog models quoted in the text.
 """
 
 import numpy as np

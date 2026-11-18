@@ -1,22 +1,29 @@
-"""Causal memory test (E4 in docs/research_plan.md): does wiping what an agent remembers stop it returning the ball?
+"""Memory wipe (Sec. 3.4, Table tools; Figure memory b, Table fog_memory top, Table memory, Sec. 5.3): does an
+agent stop returning the ball when what it remembers is erased during a flight?
 
-    uv run python scripts/memory_interventions.py --workers 10        # default checkpoint set, see below
+    uv run python scripts/memory_interventions.py                    # the paper's models, see below
     uv run python scripts/memory_interventions.py --checkpoints checkpoints/scratch/lstm/fog_mask/seed_1/final.pt
 
-Each checkpoint plays the frozen evaluation's games on its own view (Player: same env and action seeds). Every
-time an incoming ball (moving towards the agent) first reaches x >= TRIGGER_X, the game is saved and that
-point is replayed under several branches, all starting from the save:
+Each model plays the 30 games of the frozen evaluation on its own view (Player: same env and action seeds).
+Every time an incoming ball (moving towards the agent) first reaches x >= TRIGGER_X, the game is saved and the
+flight is replayed from the save in several branches:
     control      no intervention
-    control_b    no intervention, different action seed (sampling noise floor)
-    wipe_before  memory wiped at the save, while the ball is still visible in the enemy half
-    wipe_entry   memory wiped when the ball first reaches the midline x >= 42 (where the fog starts)
-    wipe_mid     memory wiped MID_DELAY steps after that
-All branches except control_b share one action seed. A recurrent agent's wipe zeroes its LSTM state once; the
-cnn's analogue replaces every frame of its stack by the newest one for STACK consecutive steps (no motion, no
-past). A branch ends when the ball comes back across x < RETURN_X moving left (returned), when the agent loses
-the point (missed), or after MAX_STEPS (undecided). It also records the gap between the paddle and the ball when
-the ball reaches the paddle (x >= 70). After the branches the original game continues unperturbed.
-Output: one JSON per checkpoint under --out-dir with per-branch totals and per-event outcomes.
+    control_b    no intervention, another action seed (the sampling-noise floor: "two untouched replays")
+    wipe_before  memory wiped at the save, while the ball is still visible in the opponent's half
+    wipe_entry   memory wiped when the ball first reaches the midline x >= 42, where the fog starts
+    wipe_mid     memory wiped MID_DELAY (7) steps after that
+All branches except control_b share one action seed. A recurrent agent's wipe sets its LSTM state to zero
+once; the CNN's analogue replaces every frame of its stack by the newest one for STACK consecutive steps (no
+motion, no past). A branch ends when the ball comes back across x < RETURN_X moving left (returned), when the
+agent loses the point (missed), or after MAX_STEPS (undecided); the hit rate is returned / (returned + missed).
+The gap between the paddle and the ball when the ball reaches the paddle (x >= 70) is also recorded. After
+the branches the original game continues unperturbed. With at most 20 flights per game, a model gives 600
+replayed flights.
+Default models: every scratch model of the three agents, every curriculum model of the attention agent, and
+the CNN and LSTM curriculum models on Fog+Mask.
+Output: one JSON per model in results/analysis/interventions/ (<run folder with / -> __>__final.json) with
+per-branch totals ("totals": events, returned, missed, undecided, return_rate, median_gap) and per-flight
+outcomes ("events"). Models whose file exists are skipped.
 """
 
 import argparse
@@ -37,13 +44,13 @@ import torch  # noqa: E402
 
 from pong_rl.analysis.player import Player, stack_wipe  # noqa: E402
 
-TRIGGER_X = 30.0
-ENTRY_X = 42.0
-MID_DELAY = 7
-RETURN_X = 40.0
-PADDLE_X = 70.0
-MAX_STEPS = 150
-STACK = 4
+TRIGGER_X = 30.0   # an incoming ball reaching this column starts a flight (still in the opponent's half)
+ENTRY_X = 42.0     # the midline, where the fog starts
+MID_DELAY = 7      # steps after fog entry for wipe_mid
+RETURN_X = 40.0    # a ball back across this line, moving left, was returned
+PADDLE_X = 70.0    # the ball has reached the agent's paddle line
+MAX_STEPS = 150    # a branch still undecided after this many steps is counted as undecided
+STACK = 4          # the CNN's frame stack
 BRANCHES = ("control", "control_b", "wipe_before", "wipe_entry", "wipe_mid")
 
 
@@ -65,7 +72,8 @@ def play_branch(player: Player, branch: str) -> dict:
             elif branch == "wipe_mid":
                 wipe_at = k + MID_DELAY
         if not reached and x == x and x >= PADDLE_X:
-            reached, gap = True, abs(where["agent_y"] - where["ball_y"]) if where["agent_y"] == where["agent_y"] else None
+            located = where["agent_y"] == where["agent_y"]  # not NaN: the agent's paddle was found
+            reached, gap = True, abs(where["agent_y"] - where["ball_y"]) if located else None
         if reached and x == x and previous_x is not None and x < previous_x and x < RETURN_X:
             return {"outcome": "returned", "steps": k, "gap": gap}
         wipe = wipe_at is not None and k == wipe_at
@@ -133,11 +141,13 @@ def run(path: str, episodes: int, seed: int, max_events: int) -> dict:
 
 
 def default_checkpoints(root: Path) -> list[Path]:
+    """The models of the paper's memory-wipe results (see the module docstring)."""
     found = []
-    for arch in ("cnn", "lstm"):
+    for arch in ("cnn", "lstm", "attn_lstm_wide"):
         found += root.glob(f"scratch/{arch}/*/seed_*/final.pt")
+    found += root.glob("finetune/attn_lstm_wide/clean_10.0M_to_*/seed_*/final.pt")
+    for arch in ("cnn", "lstm"):
         found += root.glob(f"finetune/{arch}/clean_10.0M_to_fog_mask/seed_*/final.pt")
-    found += root.glob("scratch/attn_lstm/clean/seed_*/final.pt")
     return sorted(p for p in found if ".aborted_" not in str(p))
 
 
@@ -160,7 +170,7 @@ def main():
     parser.add_argument("--seed", type=int, default=10_000)
     parser.add_argument("--max-events", type=int, default=20, help="saved points per game")
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--out-dir", type=Path, default=Path("analysis/interventions"))
+    parser.add_argument("--out-dir", type=Path, default=Path("results/analysis/interventions"))
     args = parser.parse_args()
     paths = args.checkpoints or default_checkpoints(args.root)
     args.out_dir.mkdir(parents=True, exist_ok=True)

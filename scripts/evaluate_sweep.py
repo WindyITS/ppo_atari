@@ -1,28 +1,31 @@
-"""Frozen evaluation of a whole sweep: every checkpoint on every view, spread over CPU worker processes.
+"""Frozen evaluation of the paper's models: each checkpoint plays 30 games, spread over CPU worker processes.
 
-Run from the project root, e.g. (the defaults are the cnn/lstm protocol in docs/analysis_plan.md):
-    uv run python scripts/evaluate_sweep.py
-    uv run python scripts/evaluate_sweep.py --dry-run                                     # list the jobs
-    uv run python scripts/evaluate_sweep.py --equal-steps    # fine-tune vs scratch after the same k steps
+    uv run python scripts/evaluate_sweep.py                    # Table returns: every final model on every view
+    uv run python scripts/evaluate_sweep.py --set milestones   # Table controls: scratch and 5M curriculum
+    uv run python scripts/evaluate_sweep.py --set controls     # Table controls: the 15M curriculum
+    uv run python scripts/evaluate_sweep.py --dry-run          # list the jobs without playing
 
-Checkpoints (under --root, default checkpoints/), for each --archs and --train-views:
-    scratch   scratch/<arch>/<view>/seed_<n>/<each of --scratch-files, default final.pt>
-    finetune  finetune/<arch>/clean_<label>_to_<view>/seed_<n>/<each of --finetune-files, default final.pt>,
-              label from --parent-checkpoint
-    parent    scratch/<arch>/clean/seed_<n>/<--parent-checkpoint>, the fine-tunes' starting point
-Only finished runs (final.pt present) are used, and folders set aside by run_all.sh (".aborted_") are skipped.
+Each (checkpoint, view) job plays --episodes games with env and action seeds --seed, --seed + 1, ... and the
+stochastic policy (pong_rl.evaluate.evaluate_checkpoint), on CPU. The same seeds are used for every model.
+Three sets of checkpoints (under --root, default checkpoints/):
+    final       final.pt of every scratch run (scratch/<arch>/<view>/seed_<n>/) and every curriculum run
+                (finetune/<arch>/clean_10.0M_to_<view>/seed_<n>/) of the three agents, on each of the four
+                views -> results/evaluations/sweep_stochastic.jsonl. The paper uses the own-view rows (Table
+                returns; the return of each model quoted throughout).
+    milestones  CNN and LSTM on Fog+Mask, own view, after k = 0..5 M steps on Fog+Mask: scratch step_0k.0M.pt
+                and curriculum step_1k.0M.pt (a curriculum run's step_10.0M.pt holds the clean model it starts
+                from) -> appended to results/evaluations/sweep_stochastic.jsonl (Table controls).
+    controls    CNN and LSTM on Fog+Mask, own view: the curriculum with the full 15M-step budget (run folders
+                finetune/<arch>/clean_10.0M_to_fog_mask__ft15M/, trained by run_all.sh) at its milestones, and
+                the scratch runs at 7.5M and 10M steps -> results/evaluations/controls_stochastic.jsonl (Table
+                controls).
+Only runs that finished (final.pt present) are used. Before any game is played, every checkpoint is checked
+against its folder (architecture, training view, scratch or curriculum, and for a curriculum run the hash of
+the clean model it started from); any mismatch stops the run.
 
---equal-steps (step 3 of docs/analysis_plan.md) evaluates, on the training view only, the mask/fog/fog_mask
-runs after k = 0, 1, ..., 5 M steps on that view: scratch step_00.0M ... step_05.0M against fine-tune
-step_10.0M ... step_15.0M (a fine-tune's step_10.0M holds its parent's weights: k = 0). It replaces
---roles, --views, --train-views, --scratch-files and --finetune-files; the rows go to the same --output.
-Before any game is played, every checkpoint is checked against its folder (architecture, training view,
-scratch/fine-tune, and a fine-tune's recorded parent hash); any mismatch stops the run.
-
-Each (checkpoint, view) job plays the same --episodes games with seeds --seed, --seed + 1, ... and the
-result is appended as one JSON line to --output as soon as it finishes. Rerunning with the same output
-skips the jobs already in it (same checkpoint bytes, view and protocol), so an interrupted run resumes.
-If a checkpoint changes, its old rows stay in the file: analyses keep the row whose sha256 matches.
+Each result is appended as one JSON line to the output as soon as it finishes. Rerunning with the same output
+skips the jobs already in it (same checkpoint bytes, view and protocol), so an interrupted run resumes. If a
+checkpoint changes, its old rows stay in the file: readers keep the row whose sha256 matches.
 """
 
 import argparse
@@ -39,10 +42,35 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
-ROLES = ("scratch", "finetune", "parent")
-EQUAL_STEPS_K = range(6)  # millions of steps on the target view
+ROLES = ("scratch", "finetune")  # scratch run, curriculum run
+AGENTS = ("cnn", "lstm", "attn_lstm_wide")
+VIEW_NAMES = ("clean", "mask", "fog", "fog_mask")
+PARENT_CHECKPOINT = "step_10.0M.pt"  # the clean scratch milestone every curriculum run starts from
+OUTPUT_DIR = Path("results/evaluations")
 # Bump when evaluate.py changes in a way that changes results, so old rows are not reused on resume.
 PROTOCOL_VERSION = 1
+
+
+def step_file(millions: float) -> str:
+    """5 -> step_05.0M.pt, as train.py names its milestone checkpoints."""
+    return f"step_{millions:04.1f}M.pt"
+
+
+# The checkpoint sets (see the module docstring). finetune_tag selects the curriculum folders tagged by
+# train.py --run-tag (<parent>_to_<view>__<tag>); untagged folders are used when it is None.
+SETS = {
+    "final": {"archs": AGENTS, "train_views": VIEW_NAMES, "views": VIEW_NAMES,
+              "scratch_files": ["final.pt"], "finetune_files": ["final.pt"], "finetune_tag": None,
+              "output": OUTPUT_DIR / "sweep_stochastic.jsonl"},
+    "milestones": {"archs": ("cnn", "lstm"), "train_views": ("fog_mask",), "views": ("own",),
+                   "scratch_files": [step_file(k) for k in range(6)],
+                   "finetune_files": [step_file(10 + k) for k in range(6)], "finetune_tag": None,
+                   "output": OUTPUT_DIR / "sweep_stochastic.jsonl"},
+    "controls": {"archs": ("cnn", "lstm"), "train_views": ("fog_mask",), "views": ("own",),
+                 "scratch_files": [step_file(7.5), step_file(10)],
+                 "finetune_files": [step_file(m) for m in (11, 12, 13, 14, 15, 17.5, 20, 22.5)] + ["final.pt"],
+                 "finetune_tag": "ft15M", "output": OUTPUT_DIR / "controls_stochastic.jsonl"},
+}
 
 # Worker processes inherit these; set before torch/OpenCV are imported anywhere in this process tree.
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -61,40 +89,22 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def parent_label(parent_checkpoint: str) -> str:
-    """step_10.0M.pt -> 10.0M, as run_all.sh names fine-tune folders."""
-    return parent_checkpoint.removeprefix("step_").removesuffix(".pt")
-
-
-def step_file(millions: float) -> str:
-    """5 -> step_05.0M.pt, as train.py names its milestone checkpoints."""
-    return f"step_{millions:04.1f}M.pt"
-
-
-def equal_steps_files(parent_checkpoint: str) -> tuple[list[str], list[str]]:
-    """Scratch and fine-tune checkpoint files after k M steps on the target view, k in EQUAL_STEPS_K."""
-    start = float(parent_label(parent_checkpoint).removesuffix("M"))
-    return [step_file(k) for k in EQUAL_STEPS_K], [step_file(start + k) for k in EQUAL_STEPS_K]
-
-
-def discover(root: Path, archs, roles, parent_checkpoint: str, scratch_files=("final.pt",),
-             finetune_files=("final.pt",), train_views=None, finetune_tag=None) -> list[tuple[str, Path]]:
+def discover(root: Path, archs, roles, scratch_files=("final.pt",), finetune_files=("final.pt",),
+             train_views=None, finetune_tag=None) -> list[tuple[str, Path]]:
     """(role, checkpoint path) for every finished run, sorted for a stable job order.
 
-    Fine-tune folders tagged by train.py --run-tag (<parent>_to_<view>__<tag>) are skipped unless
+    Curriculum folders tagged by train.py --run-tag (<parent>_to_<view>__<tag>) are skipped unless
     finetune_tag names their tag, in which case only those are taken."""
     found = []
-    label = parent_label(parent_checkpoint)
+    label = PARENT_CHECKPOINT.removeprefix("step_").removesuffix(".pt")  # 10.0M, as in the folder names
     for arch in archs:
         for name in scratch_files if "scratch" in roles else ():
             found += [("scratch", p) for p in root.glob(f"scratch/{arch}/*/seed_*/{name}")]
         for name in finetune_files if "finetune" in roles else ():
             found += [("finetune", p) for p in root.glob(f"finetune/{arch}/clean_{label}_to_*/seed_*/{name}")]
-        if "parent" in roles:
-            found += [("parent", p) for p in root.glob(f"scratch/{arch}/clean/seed_*/{parent_checkpoint}")]
     return sorted({(role, p) for role, p in found
                    if (p.parent / "final.pt").is_file()  # only runs that finished
-                   and not any(".aborted_" in part for part in p.parts)
+                   and not any(".aborted_" in part for part in p.parts)  # set aside by hand: never evaluated
                    and (role != "finetune" or tag_of(p) == finetune_tag)
                    and (train_views is None or train_view_from_path(role, p) in train_views)})
 
@@ -110,13 +120,13 @@ def train_view_from_path(role: str, path: Path) -> str:
     return folder.split("_to_")[-1] if role == "finetune" else folder
 
 
-def expected_parent(root: Path, path: Path, parent_checkpoint: str) -> Path:
-    """finetune/<arch>/<...>/seed_<n>/final.pt -> scratch/<arch>/clean/seed_<n>/<parent_checkpoint>."""
+def expected_parent(root: Path, path: Path) -> Path:
+    """finetune/<arch>/<...>/seed_<n>/<file> -> scratch/<arch>/clean/seed_<n>/step_10.0M.pt."""
     arch, seed_folder = path.relative_to(root).parts[1], path.parent.name
-    return root / "scratch" / arch / "clean" / seed_folder / parent_checkpoint
+    return root / "scratch" / arch / "clean" / seed_folder / PARENT_CHECKPOINT
 
 
-def check_checkpoint(root: Path, role: str, path: Path, parent_checkpoint: str, hashes: dict) -> list[str]:
+def check_checkpoint(root: Path, role: str, path: Path, hashes: dict) -> list[str]:
     """Problems with a checkpoint's metadata compared with the folder it sits in (empty when consistent)."""
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     args = checkpoint.get("args", {})
@@ -132,7 +142,7 @@ def check_checkpoint(root: Path, role: str, path: Path, parent_checkpoint: str, 
     if kind != ("finetune" if role == "finetune" else "scratch"):
         problems.append(f"kind {kind} in a {role} folder")
     if role == "finetune":
-        parent = expected_parent(root, path, parent_checkpoint)
+        parent = expected_parent(root, path)
         recorded = (checkpoint.get("init_from") or {}).get("sha256")
         if not parent.is_file():
             problems.append(f"parent {parent} is missing")
@@ -214,50 +224,42 @@ def exit_on_signal(signum, _frame):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--set", choices=list(SETS), default="final", help="which checkpoints (see above)")
     parser.add_argument("--root", type=Path, default=Path("checkpoints"))
-    parser.add_argument("--archs", nargs="+", default=["cnn", "lstm"])
-    parser.add_argument("--roles", nargs="+", choices=ROLES, default=list(ROLES))
-    parser.add_argument("--views", nargs="+", choices=("own", *VIEWS), default=list(VIEWS),
-                        help="views to play each checkpoint on; own = its training view")
+    parser.add_argument("--archs", nargs="+", default=None, help="a subset of the set's agents")
+    parser.add_argument("--roles", nargs="+", choices=ROLES, default=list(ROLES),
+                        help="scratch and/or finetune (curriculum) runs")
     parser.add_argument("--train-views", nargs="+", choices=VIEWS, default=None,
-                        help="only checkpoints trained on these views (default all)")
-    parser.add_argument("--scratch-files", nargs="+", default=["final.pt"],
-                        help="checkpoint files of each scratch run to evaluate")
-    parser.add_argument("--finetune-files", nargs="+", default=["final.pt"],
-                        help="checkpoint files of each fine-tune run to evaluate")
-    parser.add_argument("--finetune-tag", default=None,
-                        help="evaluate only fine-tunes tagged by train.py --run-tag (folders <parent>_to_<view>__<tag>);"
-                             " untagged fine-tunes are used otherwise")
-    parser.add_argument("--equal-steps", action="store_true",
-                        help="fine-tune vs scratch after the same steps on the target view (see above)")
-    parser.add_argument("--parent-checkpoint", default="step_10.0M.pt")
+                        help="only checkpoints trained on these views (default: the set's)")
+    parser.add_argument("--views", nargs="+", choices=("own", *VIEWS), default=None,
+                        help="views to play each checkpoint on; own = its training view (default: the set's)")
     parser.add_argument("--episodes", type=int, default=30)
     parser.add_argument("--seed", type=int, default=10_000)
     parser.add_argument("--workers", type=int, default=4, help="CPU processes; 0 runs in this process")
-    parser.add_argument("--output", type=Path, default=None,
-                        help="JSON lines file (default evaluations/sweep_stochastic.jsonl)")
+    parser.add_argument("--output", type=Path, default=None, help="JSON lines file (default: the set's)")
     parser.add_argument("--dry-run", action="store_true", help="list the jobs and exit")
     args = parser.parse_args()
     if args.episodes <= 0 or args.seed < 0 or args.workers < 0:
         parser.error("--episodes must be positive, --seed and --workers nonnegative")
-    if args.equal_steps:
-        args.roles, args.views, args.train_views = ["scratch", "finetune"], ["own"], ["mask", "fog", "fog_mask"]
-        args.scratch_files, args.finetune_files = equal_steps_files(args.parent_checkpoint)
-    output = args.output or Path("evaluations") / "sweep_stochastic.jsonl"
-    # "policy" stays in the protocol so rows written before greedy evaluation was removed still match.
+    chosen = SETS[args.set]
+    archs = args.archs or list(chosen["archs"])
+    train_views = args.train_views or list(chosen["train_views"])
+    views = args.views or list(chosen["views"])
+    output = args.output or chosen["output"]
+    # "policy" stays in the protocol so that the rows written so far keep matching on resume.
     protocol = {"version": PROTOCOL_VERSION, "episodes": args.episodes, "seed": args.seed,
                 "policy": "stochastic", "device": "cpu"}
 
-    checkpoints = discover(args.root, args.archs, args.roles, args.parent_checkpoint,
-                           args.scratch_files, args.finetune_files, args.train_views, args.finetune_tag)
+    checkpoints = discover(args.root, archs, args.roles, chosen["scratch_files"], chosen["finetune_files"],
+                           train_views, chosen["finetune_tag"])
     if not checkpoints:
-        parser.error(f"no finished checkpoints found under {args.root} for {' '.join(args.archs)}")
+        parser.error(f"no finished checkpoints of set '{args.set}' found under {args.root} for {' '.join(archs)}")
     hashes = {str(path): sha256(path) for _, path in checkpoints}
     problems = [f"  {path}: {problem}" for role, path in checkpoints
-                for problem in check_checkpoint(args.root, role, path, args.parent_checkpoint, hashes)]
+                for problem in check_checkpoint(args.root, role, path, hashes)]
     if problems:
         parser.error("checkpoints that do not match their folders:\n" + "\n".join(problems))
-    jobs = plan_jobs(checkpoints, args.views, args.root)
+    jobs = plan_jobs(checkpoints, views, args.root)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("a+", encoding="utf-8") as stream:

@@ -1,7 +1,9 @@
-"""Where the ball and the paddles are, read from an 84x84 grayscale Pong frame (after AtariPreprocessing).
+"""Where the ball and the paddles are on an 84x84 grayscale Pong frame (after AtariPreprocessing), and the
+frame edits used by the interventions (opponent paddle mirrored or erased, ball erased).
 
 Same conventions as scripts/fog_exposure.py: object pixels differ from the background (87) by more than
 THRESHOLD; the ball is searched between the paddles, so a ball touching a paddle can be missed for a step.
+The opponent's paddle is called the enemy paddle in the code.
 """
 
 import numpy as np
@@ -13,8 +15,6 @@ BALL_COLUMNS = slice(12, 73)   # between the paddles (enemy x 8-10, its blur rea
 ENEMY_COLUMNS = slice(8, 11)
 AGENT_COLUMNS = slice(73, 76)
 ENEMY_REGION = slice(6, 12)    # what EnemyMaskWrapper paints over
-FOG_COLUMNS = slice(42, 72)    # what FogWrapper paints over
-SCORE_ROWS = slice(0, COURT_Y_MIN - 1)  # the score digits sit above the top wall
 NAN = float("nan")
 
 
@@ -72,4 +72,14 @@ def erase(frame: np.ndarray, rows: slice, columns: slice) -> np.ndarray:
     """The frame with a rectangle painted in the background value (court area only)."""
     out = frame.copy()
     out[..., rows, columns] = PONG_BG_VALUE
+    return out
+
+
+def erase_ball(obs: np.ndarray) -> np.ndarray:
+    """The observation (..., 84, 84) with the ball painted out of every frame (its box padded by 1 pixel)."""
+    out = obs.copy()
+    for frame in out.reshape(-1, *out.shape[-2:]):
+        box = ball_box(frame, pad=1)
+        if box is not None:
+            frame[box] = PONG_BG_VALUE
     return out

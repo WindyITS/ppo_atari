@@ -1,6 +1,7 @@
-"""Teaser: the four views of one Pong flight, as the agent receives them (84x84 frames).
+"""Figure `views` (Fig. 1, fig:views; results/figures/views.pdf): the four views of one Pong flight, as the agent
+receives them (84x84 frames).
 
-    uv run python scripts/paper_figures/fig_views.py        # -> paper/figures/views.pdf/.png
+    uv run python scripts/paper_figures/fig_views.py
 
 Four games run in lockstep (same seed, same actions), one per view, with the occlusion wrappers of the
 training code (src/pong_rl/envs.py, wrappers.py). A scripted player moves its paddle towards the ball's true
@@ -9,7 +10,7 @@ paddle. Every panel shows that view's frame at the moment of the opponent's hit 
 paddle) and the flight that follows on top of it: one dot per agent step (4 emulator frames), filled where the
 view shows the ball, hollow where it does not; the line is solid where the ball is visible and dashed where it
 is hidden. A faint outline marks the agent's paddle when the ball reaches it. Hidden regions are tinted and
-hatched. Needs no result data.
+hatched. Needs no result file: it runs the game (ALE) and the training code's wrappers.
 """
 
 import sys

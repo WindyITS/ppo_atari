@@ -1,14 +1,16 @@
-"""Untrained-network control for the probes (E3b, docs/research_plan.md; AtariARI's random-CNN baseline).
+"""Untrained twins for the probes (Sec. 3.4, "Reading the state"; Figure memory a, Table memory).
 
-    uv run python scripts/random_control.py --workers 2 --match fog
+    uv run python scripts/random_control.py                   # every recording without a twin yet
 
-For each recording (scripts/record_rollouts.py) the same games are played again by the trained agent (Player
-reproduces them exactly; checked against the recorded actions and ball positions) while every observation is
-also fed to a randomly initialised network of the same architecture (torch seed --init-seed), carrying its own
-memory across steps exactly as the trained one does. Its state is what the probes read from the trained model:
-[h, c] for lstm and attn_lstm, the 512 features for cnn. Saved next to the recording as <name>.random.npz with
-one row per recorded step (key "memory"); scripts/probe_memory.py then adds it as the probe input "random".
-Existing outputs are skipped.
+A probe can read the ball's height because the model stored it, or because it is visible in the input. To tell
+the two apart, every recording (scripts/record_rollouts.py) is replayed: the trained agent plays the same games
+again (Player reproduces them exactly; checked against the recorded actions and ball positions) while every
+frame it sees is also fed to its untrained twin, a randomly initialised network of the same architecture (torch
+seed --init-seed), which carries its own memory across steps exactly as the trained one does. The twin's state
+is what the probes read from the trained model: [h, c] for the LSTM and the attention agent, the 512 features
+of the last hidden layer for the CNN. It is saved next to the recording as <name>.random.npz, one row per
+recorded step (key "memory"); scripts/probe_memory.py then probes it as the input "random".
+Recordings that already have a twin are skipped; a log line per twin goes to --output.
 """
 
 import argparse
@@ -25,6 +27,7 @@ import gymnasium as gym  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
+from pong_rl.analysis.batch import run_all  # noqa: E402
 from pong_rl.analysis.player import Player  # noqa: E402
 from pong_rl.analysis.rollouts import load  # noqa: E402
 from pong_rl.models import make_agent, zero_lstm_state  # noqa: E402
@@ -45,6 +48,7 @@ def random_twin(checkpoint: str, folder: str, seed: int) -> str:
 
 
 def memory_of(internals: dict) -> np.ndarray:
+    """What the probes read: [h, c] of a recurrent agent, the CNN's last hidden layer otherwise."""
     if "h" in internals:
         return np.concatenate([internals["h"], internals["c"]])
     return internals["features"]
@@ -88,20 +92,21 @@ def run(recording: Path, init_seed: int, root: Path) -> dict:
 
 
 def main():
-    from pong_rl.analysis.batch import run_all
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--rollouts", type=Path, default=Path("analysis/rollouts"))
+    parser.add_argument("--rollouts", type=Path, default=Path("results/analysis/rollouts"))
     parser.add_argument("--root", type=Path, default=Path("."), help="folder the recorded checkpoint paths are under")
     parser.add_argument("--match", default="", help="only recordings whose name contains this")
     parser.add_argument("--init-seed", type=int, default=0)
-    parser.add_argument("--workers", type=int, default=2)
-    parser.add_argument("--output", type=Path, default=Path("analysis/random_control.jsonl"))
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--output", type=Path, default=Path("results/analysis/rollouts/random_control.jsonl"),
+                        help="log of the twins made (one JSON line per recording)")
     args = parser.parse_args()
     paths = sorted(p for p in args.rollouts.glob("*.npz") if args.match in p.name
                    and not p.name.endswith((".tmp.npz", ".random.npz"))
                    and not p.with_name(p.stem + ".random.npz").exists())
     if not paths:
-        sys.exit("nothing to do")
+        print("every recording already has its twin")
+        return
     failures = run_all(functools.partial(run, init_seed=args.init_seed, root=args.root), paths, args.output,
                        "recording", args.workers, lambda row: f"{row['steps']} steps")
     sys.exit(1 if failures else 0)

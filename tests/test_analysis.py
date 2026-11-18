@@ -198,18 +198,19 @@ class AttentionBlockScriptTests(unittest.TestCase):
     def test_blocks_and_a_full_run_on_a_random_model(self):
         block = load_script("attention_block")
         ball = block.block_around(3, 1).reshape(7, 7)
-        self.assertEqual(ball.sum(), 6)                      # column 0 (enemy paddle) never blocked
+        self.assertEqual(ball.sum(), 6)                      # column 0 (opponent's paddle) never blocked
         self.assertTrue(ball[2:5, 1:3].all() and not ball[:, 0].any())
-        self.assertEqual(block.sham_row(3), 6)
-        self.assertEqual(block.sham_row(0), 6)
-        self.assertEqual(block.sham_row(5), 1)
-        self.assertFalse((block.block_around(3, 4) & block.block_around(block.sham_row(3), 4)).any())
+        weights = np.zeros(49)
+        weights[block.block_around(3, 2)] = 0.05             # 9 cells, mass 0.45 on the ball's block
+        weights[[8, 40, 44]] = (0.3, 0.2, 0.05)
+        matched = block.matched_block(weights, block.block_around(3, 2))
+        self.assertEqual(set(np.flatnonzero(matched)), {8, 40})  # largest cells outside, until mass >= 0.45
         record = load_script("record_rollouts")
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder, "checkpoints", "finetune", "attn_lstm_wide", "clean_10.0M_to_fog_mask", "seed_1")
             run.mkdir(parents=True)
             path = make_checkpoint(run / "final.pt", "attn_lstm_wide", use_fog=True, mask_enemy=True)
-            recorded = record.record(str(path), 2, 10_000, saliency_every=0)
+            recorded = record.record(str(path), 2, 10_000)
             rollouts = Path(folder, "rollouts")
             rollouts.mkdir()
             stem = rollouts / "finetune__attn_lstm_wide__clean_10.0M_to_fog_mask__seed_1__final"
@@ -219,11 +220,10 @@ class AttentionBlockScriptTests(unittest.TestCase):
             row = block.run(path, episodes=1, seed=20_000, max_events=3, rollouts=rollouts)
             self.assertEqual(row["events"], 3)
             self.assertEqual(set(row["branches"]), set(block.BRANCHES))
-            self.assertEqual(block.branches_for("lstm"), ("control", "control_b", "erase_ball"))
         frame = np.full((1, 84, 84), 87, np.uint8)
         frame[0, 40:42, 30] = 236
         frame[0, 20:28, 8:11] = 236
-        erased = block.erase_ball(frame)
+        erased = scene.erase_ball(frame)
         self.assertTrue(np.isnan(scene.locate(erased[0])["ball_x"]))
         self.assertEqual(scene.locate(erased[0])["enemy_y"], 23.5)
         self.assertEqual(frame[0, 40, 30], 236)  # input untouched
@@ -234,7 +234,7 @@ class RandomControlTests(unittest.TestCase):
         control, record, probes = (load_script(n) for n in ("random_control", "record_rollouts", "probe_memory"))
         with tempfile.TemporaryDirectory() as folder:
             path = make_checkpoint(Path(folder, "model.pt"), "lstm", use_fog=True, mask_enemy=True)
-            recorded = record.record(str(path), 2, 10_000, saliency_every=0)
+            recorded = record.record(str(path), 2, 10_000)
             stem = Path(folder, "lstm_rec")
             np.savez_compressed(f"{stem}.npz", **recorded["arrays"])
             Path(f"{stem}.json").write_text(json.dumps(recorded["meta"]))
@@ -247,7 +247,7 @@ class RandomControlTests(unittest.TestCase):
             np.testing.assert_array_equal(memory[:, :128], recorded["arrays"]["h"])
             np.testing.assert_array_equal(memory[:, 128:], recorded["arrays"]["c"])
             attn = make_checkpoint(Path(folder, "attn.pt"), "attn_lstm_wide", use_fog=True, mask_enemy=True)
-            attn_recorded = record.record(str(attn), 1, 10_000, saliency_every=0)
+            attn_recorded = record.record(str(attn), 1, 10_000)
             attn_stem = Path(folder, "attn_rec")
             np.savez_compressed(f"{attn_stem}.npz", **attn_recorded["arrays"])
             Path(f"{attn_stem}.json").write_text(json.dumps(attn_recorded["meta"]))
@@ -317,13 +317,11 @@ class AnalysisScriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = make_checkpoint(Path(folder, "model.pt"), "lstm", use_fog=True, mask_enemy=False)
             report = evaluate_checkpoint(path, episodes=1, seed=10_000, quiet=True)
-            recorded = record.record(str(path), 1, 10_000, saliency_every=10)
+            recorded = record.record(str(path), 1, 10_000)
             arrays = recorded["arrays"]
             self.assertEqual(len(arrays["t"]), report["episodes"][0]["episode_length"])
             self.assertEqual(recorded["meta"]["returns"], [report["episodes"][0]["episode_return"]])
             self.assertEqual(arrays["h"].shape, (len(arrays["t"]), 128))
-            sampled = ~np.isnan(arrays["saliency_kl"][:, 0])
-            self.assertEqual(sampled.sum(), (arrays["t"] % 10 == 0).sum())
             plain = views.run(str(path), "none", 1, 10_000)
             self.assertEqual(plain["returns"], [report["episodes"][0]["episode_return"]])
             result = memory.run(str(path), 1, 10_000, max_events=3)

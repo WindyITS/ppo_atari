@@ -1,9 +1,10 @@
-"""Schematic of the three agents (one row each), drawn from the code in src/pong_rl/models.py.
+"""Figure `agents` (Fig. 2, fig:agents; results/figures/agents.pdf): schematic of the three agents (one row
+each), drawn from the code in src/pong_rl/models.py.
 
-    uv run python scripts/paper_figures/fig_agents.py        # -> paper/figures/agents.pdf/.png
+    uv run python scripts/paper_figures/fig_agents.py
 
-Parameter counts are computed here by instantiating each model (6 actions, as ALE/Pong-v5's minimal action
-set), so the figure cannot drift from the code.
+Needs no result file. Parameter counts are computed here by instantiating each model (6 actions, as
+ALE/Pong-v5's minimal action set), so the figure cannot drift from the code.
 """
 
 import sys

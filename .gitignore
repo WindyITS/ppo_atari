@@ -9,15 +9,19 @@ wheels/
 # Virtual environments
 .venv
 
-# Training outputs & logs
-checkpoints/
-logs/
-videos/
-wandb/
-evaluations/
-
-# Analysis outputs (rollout recordings, probes, interventions) and set-aside data (docs/data.md)
+# Local outputs of training and experiments, too large for the repository (see results/README.md):
+# checkpoints, training logs, and the raw result files results/ was copied from
+/checkpoints/
+/logs/
+/videos/
+/wandb/
+/evaluations/
 /analysis/
+
+# Raw rollout recordings of the experiments (the result files in results/ are tracked)
+/results/analysis/rollouts/
+
+# Set-aside material
 /archive/
 
 # Personal notes on paper

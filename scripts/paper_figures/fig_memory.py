@@ -1,23 +1,25 @@
-"""Figure `memory`: the hidden ball is stored in memory, and used, only when no shortcut is left (Fog+Mask).
+"""Figure `memory` (Fig. 4, fig:memory; results/figures/memory.pdf): on Fog+Mask the hidden ball is stored in
+memory, and used.
 
-    uv run python scripts/paper_figures/fig_memory.py        # -> paper/figures/memory.pdf / .png
+    uv run python scripts/paper_figures/fig_memory.py
 
-(a) Linear probe (E3 / E3b): held-out R^2 for the hidden ball's current height, 8 or more steps after it
-    entered the agent's half (the fog), decoded from the model's internal state ([h, c]; the CNN's 512
-    features), for the trained network and for its untrained twin (same architecture, random weights, fed the
-    same frames). One line per seed joins the twin (grey, left) to the trained network (agent colour, right).
-(b) Memory wipe (E4): share of incoming balls returned when the memory is wiped (CNN: frame stack filled with
-    the current frame) before the fog, at fog entry or 7 steps in. Line = mean over seeds that win their view;
-    dots = seeds. Models that do not win their view (Attn scratch on Fog+Mask, seeds 2 and 3) are drawn
-    lighter and are left out of the line.
-Numbers: scripts/paper_figures/numbers_memory.py -> paper/numbers/memory.md.
+(a) Linear probe (results/analysis/probes.jsonl): held-out R^2 for the hidden ball's current
+    height, 8 or more steps after it entered the agent's half (the fog), decoded from the model's internal state
+    ([h, c]; the CNN's 512 features), for the trained network and for its untrained twin (same architecture,
+    random weights, fed the same frames). One line per seed joins the twin (grey, left) to the trained network
+    (agent colour, right).
+(b) Memory wipe (results/analysis/interventions/*.json): share of incoming balls returned when the memory is
+    wiped (CNN: frame stack filled with the current frame) before the fog, at fog entry or 7 steps in. Line = mean
+    over seeds that win their view; dots = seeds. Models that do not win their view
+    (results/evaluations/sweep_stochastic.jsonl) are drawn lighter and are left out of the line.
+The same numbers, per seed, are in Table `table_memory` (table_memory.py).
 """
 
 import numpy as np
 from matplotlib.lines import Line2D
 
 from style import *  # noqa: F401,F403
-from memory_data import DEEP_BIN, WIPES, probes, returns, wipes
+from load import DEEP_BIN, WIPES, probes, returns, wipes
 
 GROUPS = ("fog", "fog_mask")
 # (arch, kind) clusters, in order; the curriculum exists only for the attention agent in the paper.
@@ -79,7 +81,7 @@ def panel_wipe(ax, view, W, R):
     xs = np.arange(len(WIPES))
     dodge = dict(zip(CLUSTERS, (-0.15, -0.05, 0.05, 0.15)))
     for arch, kind in CLUSTERS:
-        rates, winners = [], []
+        rates = []
         for seed in SEEDS:
             model = (arch, kind, view, seed)
             if model not in W:

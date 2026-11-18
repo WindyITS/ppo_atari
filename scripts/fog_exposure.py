@@ -1,21 +1,22 @@
-"""How long the fog hides the ball, and what still gives its position away (step 2 of docs/analysis_plan.md).
+"""How long the fog hides the ball, and what still gives its position away (Sec. 3.1: an incoming ball is
+hidden for about 14 consecutive agent steps).
 
-Plays every finished fog / fog_mask scratch run of each --archs on its own view, with the same games as the
-frozen evaluation (env and action seeds --seed, --seed + 1, ...; stochastic policy, CPU), and reads the
-clean screen at every agent step to locate the ball and both paddles:
+    uv run python scripts/fog_exposure.py                 # 30 games per model, 4 CPU processes
 
-    uv run python scripts/fog_exposure.py                 # 30 games per checkpoint, 4 CPU processes
-
-For each checkpoint it reports
+Plays every finished Fog and Fog+Mask scratch model of each --archs (default the CNN and the LSTM) on its own
+view, with the games of the frozen evaluation (env and action seeds --seed, --seed + 1, ...; stochastic
+policy, CPU), and reads the unoccluded frame at every agent step to locate the ball and both paddles.
+For each model it reports
   - hidden runs: maximal stretches of consecutive agent steps where the ball is on the court but not on the
-    agent's screen, split by the ball's direction on entry (incoming = towards the agent's paddle);
+    agent's frame, split by the ball's direction on entry (incoming = towards the agent's paddle);
   - stack-blind fraction: of the hidden steps, how many had no visible ball in the current and previous
-    3 frames, i.e. a 4-frame stack (cnn) holds no ball at all;
+    3 frames, i.e. the CNN's 4-frame stack holds no ball at all;
   - tracking: while the ball is hidden, how closely each paddle's height follows the ball's height
-    (correlation, mean gap in pixels). The enemy paddle is visible to the agent under fog, not fog_mask.
-Each output line (default evaluations/fog_exposure.jsonl) holds one checkpoint's summary, its hidden runs
-and its per-step trace (positions in pixels of the 84x84 frame, null when not on screen; visible = the ball
-is on the agent's screen), for later analyses.
+    (correlation, mean gap in pixels). The opponent's (enemy) paddle is visible to the agent on Fog, not on
+    Fog+Mask.
+Each line of the output (default results/evaluations/fog_exposure.jsonl) holds one model's summary, its hidden
+runs and its per-step trace (positions in pixels of the 84x84 frame, null when not on screen; visible = the
+ball is on the agent's frame). The file is rewritten as a whole at the end of the run.
 
 Ball pixels are those differing from the background by more than THRESHOLD; a ball counts as visible when
 any such pixel survives the agent's occlusion, so a faint sliver at the fog's edge can be counted as hidden.
@@ -200,7 +201,7 @@ def main():
     parser.add_argument("--episodes", type=int, default=30)
     parser.add_argument("--seed", type=int, default=10_000)
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--output", type=Path, default=Path("evaluations/fog_exposure.jsonl"))
+    parser.add_argument("--output", type=Path, default=Path("results/evaluations/fog_exposure.jsonl"))
     args = parser.parse_args()
     if args.episodes <= 0 or args.seed < 0 or args.workers <= 0:
         parser.error("--episodes and --workers must be positive, --seed nonnegative")

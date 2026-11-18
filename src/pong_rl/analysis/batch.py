@@ -1,5 +1,6 @@
-"""Running a per-recording analysis over many recordings: parallel, appending each result as it finishes and
-skipping recordings already in the output, so an interrupted run (a crash, a power cut) resumes where it left."""
+"""Running one analysis over many jobs (models or recordings): in parallel worker processes, appending each
+result to a JSON-lines file as it finishes and skipping the jobs already in it, so an interrupted run resumes
+where it stopped."""
 
 import concurrent.futures
 import json

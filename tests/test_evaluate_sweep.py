@@ -48,10 +48,10 @@ def make_tree(root):
             for view in ("mask", "fog", "fog_mask"):
                 save(root, f"finetune/{arch}/clean_10.0M_to_{view}/seed_{seed}/final.pt", arch, view,
                      kind="finetune", init_from=record, tag=f"{seed}")
-    # Must be ignored: an aborted run, another architecture, a parent whose run did not finish,
-    # a fine-tune from another parent checkpoint.
+    # Must be ignored: an aborted run, an architecture that is not one of the paper's agents, a parent whose
+    # run did not finish, a fine-tune from another parent checkpoint.
     save(root, "scratch/cnn/fog/seed_1.aborted_20261105_101010/final.pt", "cnn", "fog")
-    save(root, "scratch/attn_lstm_wide/clean/seed_1/final.pt", "attn_lstm_wide", "clean")
+    save(root, "scratch/attn_lstm/clean/seed_1/final.pt", "attn_lstm", "clean")
     save(root, "scratch/lstm/clean/seed_3/step_10.0M.pt", "lstm", "clean")
     save(root, "finetune/cnn/clean_05.0M_to_fog/seed_1/final.pt", "cnn", "fog", kind="finetune")
 
@@ -81,45 +81,40 @@ def run_main(root, output, *extra, evaluate=fake_evaluate, workers="0"):
 
 
 class SweepTests(unittest.TestCase):
-    def test_discovery_keeps_finished_runs_of_the_requested_archs_and_parent_only(self):
+    def test_discovery_keeps_finished_runs_of_the_requested_archs_only(self):
         with tempfile.TemporaryDirectory() as root:
             make_tree(root)
-            found = sweep.discover(Path(root), ["cnn", "lstm"], sweep.ROLES, "step_10.0M.pt")
+            found = sweep.discover(Path(root), ["cnn", "lstm", "attn_lstm_wide"], sweep.ROLES)
             roles = [role for role, _ in found]
-            self.assertEqual((roles.count("scratch"), roles.count("finetune"), roles.count("parent")), (16, 12, 4))
-            self.assertFalse(any(".aborted_" in str(p) or "attn_lstm_wide" in str(p) or "seed_3" in str(p)
+            self.assertEqual((roles.count("scratch"), roles.count("finetune")), (16, 12))
+            self.assertFalse(any(".aborted_" in str(p) or "attn_lstm" in str(p) or "seed_3" in str(p)
                                  or "05.0M" in str(p) for _, p in found))
 
-    def test_equal_steps_pairs_scratch_k_with_finetune_10_plus_k_on_the_target_views(self):
-        self.assertEqual(sweep.equal_steps_files("step_10.0M.pt"),
-                         ([f"step_0{k}.0M.pt" for k in range(6)], [f"step_1{k}.0M.pt" for k in range(6)]))
+    def test_milestones_pair_scratch_k_with_curriculum_10_plus_k_on_fog_mask(self):
+        self.assertEqual(sweep.SETS["milestones"]["scratch_files"], [f"step_0{k}.0M.pt" for k in range(6)])
+        self.assertEqual(sweep.SETS["milestones"]["finetune_files"], [f"step_1{k}.0M.pt" for k in range(6)])
         with tempfile.TemporaryDirectory() as root:
             make_tree(root)
-            scratch, finetune = sweep.equal_steps_files("step_10.0M.pt")
+            set_ = sweep.SETS["milestones"]
             for view in FLAGS:
-                for name in scratch:
+                for name in set_["scratch_files"]:
                     save(root, f"scratch/cnn/{view}/seed_1/{name}", "cnn", view)
             parent = Path(root, "scratch/cnn/clean/seed_1/step_10.0M.pt")
             record = {"sha256": hashlib.sha256(parent.read_bytes()).hexdigest()}
             for view in ("mask", "fog", "fog_mask"):
-                for name in finetune:
+                for name in set_["finetune_files"]:
                     save(root, f"finetune/cnn/clean_10.0M_to_{view}/seed_1/{name}", "cnn", view, kind="finetune",
                          init_from=record)
-            save(root, "scratch/lstm/fog/seed_3/step_02.0M.pt", "lstm", "fog")  # run never finished
-            save(root, "scratch/cnn/fog/seed_1/step_07.5M.pt", "cnn", "fog")    # not one of the k steps
-            out, err, code = run_main(root, Path(root, "eval.jsonl"), "--equal-steps", "--dry-run")
+            save(root, "scratch/lstm/fog_mask/seed_3/step_02.0M.pt", "lstm", "fog_mask")  # run never finished
+            save(root, "scratch/cnn/fog_mask/seed_1/step_07.5M.pt", "cnn", "fog_mask")    # not one of the k steps
+            out, err, code = run_main(root, Path(root, "eval.jsonl"), "--set", "milestones", "--dry-run")
             self.assertEqual(code, 0, err)
             jobs = [line.split()[0] for line in out.splitlines() if line.startswith("  ")]
-            self.assertEqual(len(jobs), 3 * 6 * 2)  # 3 target views x 6 k x (scratch, fine-tune), seed 1 only
+            self.assertEqual(len(jobs), 6 * 2)  # 6 k x (scratch, curriculum), cnn seed 1, Fog+Mask only
             self.assertIn("scratch/cnn/fog_mask/seed_1/step_00.0M.pt", jobs)
             self.assertIn("finetune/cnn/clean_10.0M_to_fog_mask/seed_1/step_15.0M.pt", jobs)
-            self.assertFalse(any("/clean/" in j or "final.pt" in j or "7.5M" in j or "lstm" in j for j in jobs))
-            self.assertTrue(all(line.endswith((" on mask", " on fog", " on fog_mask"))
-                                for line in out.splitlines() if line.startswith("  ")))
-            for line in out.splitlines():
-                if line.startswith("  "):
-                    run, view = line.split()[0], line.split()[-1]
-                    self.assertTrue(run.split("/")[2].endswith(view))  # own view only
+            self.assertFalse(any("final.pt" in j or "7.5M" in j or "lstm" in j for j in jobs))
+            self.assertTrue(all(line.endswith(" on fog_mask") for line in out.splitlines() if line.startswith("  ")))
 
     def test_tagged_finetunes_are_skipped_unless_their_tag_is_requested(self):
         with tempfile.TemporaryDirectory() as root:
@@ -129,29 +124,27 @@ class SweepTests(unittest.TestCase):
             for name in ("step_15.0M.pt", "final.pt"):
                 save(root, f"finetune/lstm/clean_10.0M_to_fog_mask__ft15M/seed_1/{name}", "lstm", "fog_mask",
                      kind="finetune", init_from=record)
-            plain = sweep.discover(Path(root), ["lstm"], ["finetune"], "step_10.0M.pt")
+            plain = sweep.discover(Path(root), ["lstm"], ["finetune"])
             self.assertEqual(len(plain), 6)
             self.assertFalse(any("__" in str(p) for _, p in plain))
-            tagged = sweep.discover(Path(root), ["lstm"], ["finetune"], "step_10.0M.pt",
+            tagged = sweep.discover(Path(root), ["lstm"], ["finetune"],
                                     finetune_files=("step_15.0M.pt", "final.pt"), finetune_tag="ft15M")
             self.assertEqual([p.name for _, p in tagged], ["final.pt", "step_15.0M.pt"])
             self.assertEqual(sweep.train_view_from_path("finetune", tagged[0][1]), "fog_mask")
-            out, err, code = run_main(root, Path(root, "eval.jsonl"), "--archs", "lstm", "--roles", "finetune",
-                                      "--views", "own", "--finetune-tag", "ft15M", "--dry-run")
+            out, err, code = run_main(root, Path(root, "eval.jsonl"), "--set", "controls", "--archs", "lstm",
+                                      "--roles", "finetune", "--dry-run")
             self.assertEqual(code, 0, err)
             jobs = [line.split()[0] for line in out.splitlines() if line.startswith("  ")]
-            self.assertEqual(jobs, ["finetune/lstm/clean_10.0M_to_fog_mask__ft15M/seed_1/final.pt"])
+            self.assertEqual(jobs, ["finetune/lstm/clean_10.0M_to_fog_mask__ft15M/seed_1/final.pt",
+                                    "finetune/lstm/clean_10.0M_to_fog_mask__ft15M/seed_1/step_15.0M.pt"])
 
     def test_jobs_cover_every_view_and_own_resolves_to_the_training_view(self):
         with tempfile.TemporaryDirectory() as root:
             make_tree(root)
-            found = sweep.discover(Path(root), ["cnn"], ("finetune",), "step_10.0M.pt")
+            found = sweep.discover(Path(root), ["cnn"], ("finetune",))
             jobs = sweep.plan_jobs(found, ["own", "clean", "fog", "fog_mask"], Path(root))
             first = [j["eval_view"] for j in jobs if j["run"] == "finetune/cnn/clean_10.0M_to_fog/seed_1"]
             self.assertEqual(first, ["fog", "clean", "fog_mask"])  # own == fog, not repeated
-            parents = sweep.plan_jobs(sweep.discover(Path(root), ["cnn"], ("parent",), "step_10.0M.pt"),
-                                      ["own"], Path(root))
-            self.assertEqual({j["eval_view"] for j in parents}, {"clean"})
 
     def test_full_run_writes_one_line_per_job_and_resumes(self):
         with tempfile.TemporaryDirectory() as root:
@@ -160,14 +153,14 @@ class SweepTests(unittest.TestCase):
             _, _, code = run_main(root, output)
             self.assertEqual(code, 0)
             rows = [json.loads(line) for line in output.read_text().splitlines()]
-            self.assertEqual(len(rows), 32 * 4)
-            self.assertEqual(len({(r["run"], r["checkpoint_file"], r["eval_view"]) for r in rows}), 128)
+            self.assertEqual(len(rows), 28 * 4)  # 16 scratch and 12 curriculum models, 4 views each
+            self.assertEqual(len({(r["run"], r["checkpoint_file"], r["eval_view"]) for r in rows}), 112)
             row = next(r for r in rows if r["run"] == "finetune/lstm/clean_10.0M_to_mask/seed_2")
             self.assertEqual((row["role"], row["train_view"], row["checkpoint_run"]),
                              ("finetune", "mask", "saved/run/name"))
             self.assertEqual(row["protocol"], {"version": sweep.PROTOCOL_VERSION, "episodes": 3, "seed": 10000,
                                                "policy": "stochastic", "device": "cpu"})
-            self.assertIn("128 already in", run_main(root, output)[0])
+            self.assertIn("112 already in", run_main(root, output)[0])
 
     def test_resume_after_a_cut_off_line_and_a_changed_checkpoint(self):
         with tempfile.TemporaryDirectory() as root:
@@ -181,12 +174,12 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("5 to run", out)  # the cut-off job + 4 views of the changed checkpoint
             lines = output.read_text().splitlines()
-            self.assertEqual(len(lines), 128 + 4)  # the 4 rows of the old checkpoint bytes stay
+            self.assertEqual(len(lines), 112 + 4)  # the 4 rows of the old checkpoint bytes stay
             for line in lines:
                 json.loads(line)  # every line is a whole row
-            self.assertIn("128 already in", run_main(root, output)[0])
+            self.assertIn("112 already in", run_main(root, output)[0])
             # A different protocol is a different set of jobs.
-            self.assertIn("128 to run", run_main(root, output, "--episodes", "5", "--dry-run")[0])
+            self.assertIn("112 to run", run_main(root, output, "--episodes", "5", "--dry-run")[0])
 
     def test_a_failing_job_is_reported_the_others_written_and_the_exit_code_is_1(self):
         def flaky(path, **kwargs):

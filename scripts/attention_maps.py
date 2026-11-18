@@ -1,28 +1,28 @@
-"""Where the attention-LSTM looks while a ball comes towards it (data for the paper's attention figure).
+"""Where the attention agent looks while a ball comes towards it (Figure attention, Table attention, Sec. 5.4).
 
-    uv run python scripts/attention_maps.py summary --rollouts analysis/rollouts --out analysis/attention_maps.json
-    uv run python scripts/attention_maps.py summary --arch attn_lstm_wide --out analysis/attention_maps_attn_lstm_wide.json
-    uv run python scripts/attention_maps.py strip --checkpoint <final.pt> --out analysis/attention_strip.npz
+    uv run python scripts/attention_maps.py summary      # panel (b) and the "ball head" columns of the table
+    uv run python scripts/attention_maps.py strip        # panel (a): one flight of one model
 
-summary  For every --arch (default attn_lstm) recording on its own view (scripts/record_rollouts.py: the 30 frozen-evaluation
-         games), each flight towards the agent is aligned on the step the ball enters the agent's half (x >= 42,
-         where the fog starts), from STEPS_BEFORE steps before to STEPS_AFTER after. At each step it measures the
-         attention weight (mean over heads) on three targets, located on the unoccluded frame:
-           ball         the 3x3 attention cells around the ball (as in scripts/attention_block.py), also while
-                        the ball is hidden by the fog
-           own_paddle   the agent's paddle column (6), the paddle's row and its neighbours
-           enemy_paddle the enemy paddle column (0), likewise
+summary  For every recording of the attention agent on its own view (scripts/record_rollouts.py: the 30
+         frozen-evaluation games), each flight towards the agent is aligned on the step the ball enters the
+         agent's half (x >= 42, where the fog starts), from STEPS_BEFORE steps before to STEPS_AFTER after.
+         At each step it measures the attention weight on two targets, located on the unoccluded frame:
+           ball          the 3x3 attention cells around the ball (as in scripts/attention_block.py), also while
+                         the ball is hidden by the fog
+           enemy_paddle  the opponent's paddle: its column (0), the paddle's row and its neighbours
          and, as a reference, the share of the 49 cells each target covers (what uniform attention would give).
          Only flights the agent returns are kept, so every step is a moment of a successful play.
-         Output: one JSON object, per recording the mean (and flight count) per target and relative step,
-         and per head ("heads"): the same curves for each head separately, on the even- and on the
-         odd-numbered flights ("even", "odd"), so that a head can be chosen on one half of the flights
-         and shown on the other (choosing the best of eight heads on the same flights would flatter it).
-strip    Plays one frozen-evaluation game (env seed --seed, exactly as pong_rl.evaluate) with the checkpoint and
-         saves the first returned flight after --after steps: per step the frame the model saw, the
-         unoccluded frame, every head's attention (heads, 49) and the ball's position.
+         Output (results/analysis/attention_maps_attn_lstm_wide.json): per recording, the curves averaged over
+         the 8 heads ("mean", with flight counts "count") and per head ("heads"), the latter separately on the
+         even- and the odd-numbered flights ("even", "odd"), so that the ball-tracking head can be chosen on
+         one half of the flights and shown on the other (choosing the best of eight heads on the same flights
+         would flatter it).
+strip    Plays one frozen-evaluation game (env seed --seed, exactly as pong_rl.evaluate) with --checkpoint
+         (default: the curriculum Fog+Mask model, seed 2) and saves the first returned flight after --after
+         steps: per step the frame the model saw, the unoccluded frame, every head's attention (heads, 49) and
+         the ball's position (results/analysis/attention_strip.npz).
 Cells: the 84x84 frame is read as a 7x7 grid of 12-pixel cells (row = y // 12, column = x // 12), the convention
-of scripts/attention_block.py; each conv cell actually sees an overlapping 36x36 patch.
+of scripts/attention_block.py; each cell of the encoder's 7x7 map actually sees an overlapping 36x36 patch.
 """
 
 import argparse
@@ -36,15 +36,17 @@ from pong_rl.analysis.rollouts import WINDOW_END, WINDOW_START, load
 GRID, CELL = 7, 12
 STEPS_BEFORE, STEPS_AFTER = 12, 14
 RETURN_WITHIN = 30  # steps after fog entry in which the ball must be seen moving back left to count as returned
-TARGETS = ("ball", "own_paddle", "enemy_paddle")
+STRIP_CHECKPOINT = Path("checkpoints/finetune/attn_lstm_wide/clean_10.0M_to_fog_mask/seed_2/final.pt")
+TARGETS = ("ball", "enemy_paddle")
+ARCH = "attn_lstm_wide"
 
 
 def cell_row(y: float) -> int:
     return int(np.clip(y // CELL, 0, GRID - 1))
 
 
-def target_mask(target: str, ball_x: float, ball_y: float, agent_y: float, enemy_y: float) -> np.ndarray | None:
-    """bool (49,) cells of the target, or None if its position is unknown at this step."""
+def target_mask(target: str, ball_x: float, ball_y: float, enemy_y: float) -> np.ndarray | None:
+    """bool (49,) cells of the target, or None if its position is unknown (NaN) at this step."""
     mask = np.zeros((GRID, GRID), bool)
     if target == "ball":
         if not (ball_x == ball_x and ball_y == ball_y):
@@ -52,11 +54,10 @@ def target_mask(target: str, ball_x: float, ball_y: float, agent_y: float, enemy
         row, col = cell_row(ball_y), int(np.clip(ball_x // CELL, 0, GRID - 1))
         mask[max(0, row - 1):row + 2, max(0, col - 1):col + 2] = True
     else:
-        y, col = (agent_y, GRID - 1) if target == "own_paddle" else (enemy_y, 0)
-        if y != y:
+        if enemy_y != enemy_y:
             return None
-        row = cell_row(y)
-        mask[max(0, row - 1):row + 2, col] = True
+        row = cell_row(enemy_y)
+        mask[max(0, row - 1):row + 2, 0] = True
     return mask.reshape(-1)
 
 
@@ -98,8 +99,7 @@ def summarize_recording(path: Path) -> dict:
             if not (0 <= i < len(attention)) or arrays["game"][i] != arrays["game"][entry]:
                 continue
             for target in TARGETS:
-                mask = target_mask(target, arrays["ball_x"][i], arrays["ball_y"][i], arrays["agent_y"][i],
-                                   arrays["enemy_y"][i])
+                mask = target_mask(target, arrays["ball_x"][i], arrays["ball_y"][i], arrays["enemy_y"][i])
                 if mask is None:
                     continue
                 sums[target][k] += attention[i][mask].sum()
@@ -116,9 +116,9 @@ def summarize_recording(path: Path) -> dict:
             "uniform": {t: round(float(np.mean(covered[t])), 4) if covered[t] else None for t in TARGETS}}
 
 
-def summary(rollouts: Path, out: Path, arch: str = "attn_lstm"):
+def summary(rollouts: Path, out: Path):
     rows = []
-    for path in sorted(rollouts.glob(f"*__{arch}__*__final.npz")):
+    for path in sorted(rollouts.glob(f"*__{ARCH}__*__final.npz")):
         if path.name.endswith(".random.npz"):
             continue
         _, meta = load(path)
@@ -130,6 +130,7 @@ def summary(rollouts: Path, out: Path, arch: str = "attn_lstm"):
         print(f"{row['run']}: {row['flights']} flights; on the ball 8 steps before / at / 8 after fog entry "
               f"{ball[STEPS_BEFORE - 8]:.2f} / {ball[STEPS_BEFORE]:.2f} / {ball[STEPS_BEFORE + 8]:.2f} "
               f"(uniform {row['uniform']['ball']:.2f})", flush=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rows, indent=1))
     print(f"wrote {len(rows)} recordings to {out}")
 
@@ -161,6 +162,7 @@ def strip(checkpoint: Path, out: Path, seed: int, after: int):
     if entry is None:
         raise SystemExit("no returned flight found; try another --seed or --after")
     rows = slice(entry - STEPS_BEFORE, entry + STEPS_AFTER + 1)
+    out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out, seen=np.array(frames[rows]), clean=np.array(clean[rows]),
                         attention=np.array(attention[rows], dtype=np.float32), ball=np.array(ball[rows]),
                         steps=np.arange(-STEPS_BEFORE, STEPS_AFTER + 1), checkpoint=str(checkpoint),
@@ -171,18 +173,18 @@ def strip(checkpoint: Path, out: Path, seed: int, after: int):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    s = sub.add_parser("summary")
-    s.add_argument("--rollouts", type=Path, default=Path("analysis/rollouts"))
-    s.add_argument("--out", type=Path, default=Path("analysis/attention_maps.json"))
-    s.add_argument("--arch", default="attn_lstm", help="attn_lstm or attn_lstm_wide")
-    t = sub.add_parser("strip")
-    t.add_argument("--checkpoint", type=Path, required=True)
-    t.add_argument("--out", type=Path, default=Path("analysis/attention_strip.npz"))
+    s = sub.add_parser("summary", help="attention curves of every recording of the attention agent")
+    s.add_argument("--rollouts", type=Path, default=Path("results/analysis/rollouts"))
+    s.add_argument("--out", type=Path, default=Path(f"results/analysis/attention_maps_{ARCH}.json"))
+    t = sub.add_parser("strip", help="one flight of one model, frame by frame")
+    t.add_argument("--checkpoint", type=Path, default=STRIP_CHECKPOINT,
+                   help="a checkpoint path relative to the repository root (the figure reads the run from it)")
+    t.add_argument("--out", type=Path, default=Path("results/analysis/attention_strip.npz"))
     t.add_argument("--seed", type=int, default=10000)
     t.add_argument("--after", type=int, default=200, help="skip the game's first steps (serve, warm-up)")
     args = parser.parse_args()
     if args.command == "summary":
-        summary(args.rollouts, args.out, args.arch)
+        summary(args.rollouts, args.out)
     else:
         strip(args.checkpoint, args.out, args.seed, args.after)
 

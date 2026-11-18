@@ -1,6 +1,8 @@
-"""Shared look of every figure of the report (paper/main.tex, CVPR two-column template).
+"""Shared settings of the scripts that draw the paper's figures and compute its tables.
 
-Each figure script in this folder imports this module, so that all figures read as one system:
+Paths: the scripts read the result files in results/analysis/ and results/evaluations/ and write
+results/figures/<name>.pdf/.png and results/tables/<name>.tex, which the paper (paper/main.tex) includes.
+Each script in this folder imports this module, so that all figures read as one system:
 
     from style import *            # run as: uv run python scripts/paper_figures/<name>.py
 
@@ -22,10 +24,11 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-ANALYSIS = ROOT / "analysis"
-EVALUATIONS = ROOT / "evaluations"
-OUT = ROOT / "paper" / "figures"
-NUMBERS = ROOT / "paper" / "numbers"
+RESULTS = ROOT / "results"
+ANALYSIS = RESULTS / "analysis"
+EVALUATIONS = RESULTS / "evaluations"
+FIGURES = RESULTS / "figures"
+TABLES = RESULTS / "tables"
 
 # Page geometry of the CVPR template (inches).
 COL_W = 3.25
@@ -70,7 +73,7 @@ plt.rcParams.update({
 
 
 def read_jsonl(path: Path) -> list[dict]:
-    """Rows of a JSON-lines file. Blank, NUL or torn lines (power cuts mid-write) are skipped."""
+    """Rows of a JSON-lines file. Blank, NUL or torn lines (an interrupted write) are skipped."""
     rows = []
     for line in Path(path).read_text().splitlines():
         line = line.strip().strip("\x00")
@@ -89,10 +92,17 @@ def panel_tag(ax, tag: str, title: str = "") -> None:
 
 
 def save(fig, name: str) -> None:
-    """Write paper/figures/<name>.pdf (for LaTeX) and .png (for a quick look). No tight bbox: the figure
-    keeps the exact width it was created with."""
-    OUT.mkdir(parents=True, exist_ok=True)
-    fig.savefig(OUT / f"{name}.pdf")
-    fig.savefig(OUT / f"{name}.png", dpi=300)
+    """Write results/figures/<name>.pdf (for LaTeX) and .png (for viewing). No tight bbox: the figure keeps the
+    exact width it was created with. No creation date in the PDF, so a rerun on the same data gives the same file."""
+    FIGURES.mkdir(parents=True, exist_ok=True)
+    fig.savefig(FIGURES / f"{name}.pdf", metadata={"CreationDate": None})
+    fig.savefig(FIGURES / f"{name}.png", dpi=300)
     plt.close(fig)
-    print(f"wrote {OUT / name}.pdf")
+    print(f"wrote {(FIGURES / name).relative_to(ROOT)}.pdf/.png")
+
+
+def write_table(name: str, lines: list[str]) -> None:
+    """Write results/tables/<name>.tex (a LaTeX tabular, one line per entry of `lines`)."""
+    TABLES.mkdir(parents=True, exist_ok=True)
+    (TABLES / f"{name}.tex").write_text("\n".join(lines) + "\n")
+    print(f"wrote {(TABLES / name).relative_to(ROOT)}.tex")

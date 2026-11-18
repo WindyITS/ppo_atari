@@ -11,7 +11,7 @@ We call \lstm{} and \attn{} the \emph{recurrent} agents.
 \begin{table}[H]
     \centering
     \footnotesize
-    \input{numbers/table_returns}
+    \input{../results/tables/table_returns}
     \caption{\textbf{Return on the training view}, mean of three seeds. The subscript $(k/3)$ gives the
     number of seeds with a positive return when it is not three.}
     \label{tab:returns}
@@ -62,7 +62,7 @@ Hiding the ball alone costs nothing, even to the agent without memory, and that 
 \begin{table}[t]
     \centering
     \footnotesize
-    \input{numbers/table_interventions}
+    \input{../results/tables/table_interventions}
     \caption{\textbf{Whole games with an edited frame.} Mean return of the scratch models (for \fog{}, also
     the curriculum models) on their training view when the opponent's paddle is mirrored (drawn at the vertically opposite height) or erased, or the
     ball is erased, in every frame. Dashes: not applicable or not run.}
@@ -107,7 +107,7 @@ what the view hides (\cref{tab:fogmemory}, top; means of three seeds):
 \begin{table}[!tb]
     \centering
     \footnotesize
-    \input{numbers/table_fog_memory}
+    \input{../results/tables/table_fog_memory}
     \caption{\textbf{Three interventions, per seed.} Hit rate of scratch models unless noted. Top: 600
     replayed flights per model. Middle and bottom: 200 (other replays than in \cref{tab:memory}); the
     paddle is held until the ball has left the agent's frames.}

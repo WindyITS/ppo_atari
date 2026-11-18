@@ -1,18 +1,20 @@
-"""Figure `learning`: training return on Fog+Mask against the environment steps spent on Fog+Mask.
+"""Figure `learning` (Fig. 7, appendix, fig:learning; results/figures/learning.pdf): training return on
+Fog+Mask against the environment steps spent on Fog+Mask.
 
-    uv run python scripts/paper_figures/fig_learning.py   ->  paper/figures/learning.pdf
+    uv run python scripts/paper_figures/fig_learning.py
 
-One panel per agent (scratch, 15M steps; one thin line per seed). The CNN and LSTM panels also show their
-5M curriculum runs (clean model at 10M steps, then 5M on Fog+Mask) dashed; the attention agent's curriculum
-runs get their own panel, drawn dashed in the attention colour. All panels share the x scale (1M steps = the
-same width) and the y axis. Source: analysis/learning_curves.json (E14), mean training return per 0.5M steps.
+Source: results/analysis/learning_curves.json, mean training return per 0.5M steps (from the training logs).
+One panel per agent (scratch, 15M steps; one thin line per seed). The CNN and LSTM panels also show their 5M
+curriculum runs (clean model at 10M steps, then 5M on Fog+Mask) dashed; the attention agent's curriculum runs get
+their own panel, drawn dashed in the attention colour. All panels share the x scale (1M steps = the same width)
+and the y axis.
 """
 
 import json
 
 from matplotlib.lines import Line2D
 
-from style import *
+from style import *  # noqa: F403
 
 MIN_BIN_EPISODES = 20  # the last bin of a run holds the few games logged after 15M (or 5M) steps: dropped
 SCRATCH_M, CURRIC_M = 15.0, 5.0

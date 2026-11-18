@@ -1,22 +1,25 @@
-"""Does the agent read the ball's height off the enemy paddle? A dose-response test (E5c, docs/research_plan.md).
+"""Paddle shift (Sec. 3.4, Table tools; Figure shortcut, Sec. 5.2): does the agent read the ball's height off
+the opponent's paddle? The paddle the agent sees is moved by a few pixels during a flight.
 
-    uv run python scripts/enemy_shift.py --workers 4
+    uv run python scripts/enemy_shift.py                             # the paper's models, see below
 
-E5 showed that mirroring or erasing the enemy paddle wrecks every fog-trained agent, but a mirrored paddle is
-far outside anything the agent has seen, so it cannot say what the agent does with the cue. Here the cue is
-moved a little instead. Each checkpoint plays the frozen evaluation's games on its own view (Player: same env
-and action seeds). Every time the ball starts towards the agent (first step moving right after it left the
-enemy), the game is saved and the flight is replayed in several branches from the save, with the same action
-seed in all but control_b:
-    shift_<d>   the enemy paddle the model sees moved by d pixels (d in SHIFTS; + is down), from the save until
-                the ball reaches the agent's paddle line (x >= PADDLE_X); the game itself is untouched
+Mirroring or erasing the opponent's paddle (view_interventions.py) shows something far outside what the agent
+has seen; here the cue is moved only a little. Each model plays the first --episodes (10) games of the frozen
+evaluation on its own view (Player: same env and action seeds). Every time the ball starts towards the agent
+(first step moving right after it left the opponent), the game is saved and the flight is replayed from the
+save in several branches, with the same action seed in all but control_b:
+    shift_<d>   the opponent's (enemy) paddle the model sees moved by d pixels (d in SHIFTS; + is down), from
+                the save until the ball reaches the agent's paddle line (x >= PADDLE_X); the game is untouched
     control_b   d = 0 with another action seed (the sampling-noise floor)
-In every branch: the agent's paddle height when the ball reaches the paddle line, and whether it returns the
-ball (returned / missed / undecided, as in scripts/memory_interventions.py). The gain is the least-squares slope
-of (paddle height in shift_d - in shift_0) on d over all events: about 1 if the agent puts its paddle where the
-enemy paddle says the ball is, about 0 if it ignores the enemy paddle. Masked views are skipped (the cue is not
-shown). Output: JSON lines (default analysis/enemy_shift.jsonl), one row per checkpoint, appended as each
-finishes; reruns skip checkpoints already done.
+In every branch: whether the agent returns the ball (returned / missed / undecided, as in
+scripts/memory_interventions.py) and its paddle height when the ball reaches the paddle line. Per model:
+return_rate per branch (the hit rate of Figure shortcut), mean_shift_by_d (mean change of the paddle's height
+against shift_0, per d) and gain, the least-squares slope of that change on d (about 1 if the agent puts its
+paddle where the shifted cue says the ball is, about 0 if it ignores the cue). Masked views are refused (the
+cue is not shown). Default models: the scratch models of the three agents on Clean and Fog, and their
+curriculum models on Fog.
+Output: results/analysis/enemy_shift.jsonl, one row per model with every flight ("event_list"), appended as
+each finishes; models already in the file are skipped.
 """
 
 import argparse
@@ -37,12 +40,10 @@ from pong_rl.analysis.batch import run_all  # noqa: E402
 from pong_rl.analysis.player import Player  # noqa: E402
 from pong_rl.wrappers import COURT_Y_MAX, COURT_Y_MIN, PONG_BG_VALUE  # noqa: E402
 
-SHIFTS = (-8, -4, 0, 4, 8)
-PADDLE_X = 70.0
-RETURN_X = 40.0
-MAX_STEPS = 150
-
-
+SHIFTS = (-8, -4, 0, 4, 8)  # pixels; + is down
+PADDLE_X = 70.0             # the ball has reached the agent's paddle line
+RETURN_X = 40.0             # a ball back across this line, moving left, was returned
+MAX_STEPS = 150             # a branch still undecided after this many steps is counted as undecided
 PADDLE_MIN_ROWS = 4  # a vertical run of bright pixels at least this long is the paddle; the ball is ~2 rows
 
 
@@ -151,14 +152,12 @@ def summarize(path, player, events, episodes, seed, max_events) -> dict:
         outcomes = [e["outcomes"][name]["outcome"] for e in events]
         decided = [o for o in outcomes if o != "undecided"]
         rates[name] = sum(o == "returned" for o in decided) / len(decided) if decided else None
-    xs, ys, noise = [], [], []
+    # Change of the agent's paddle height at the paddle line, shift_d against shift_0, pooled over flights.
+    xs, ys = [], []
     for e in events:
         base = e["outcomes"]["shift_0"]["paddle_y"]
         if base is None:
             continue
-        b = e["outcomes"]["control_b"]["paddle_y"]
-        if b is not None:
-            noise.append(b - base)
         for d in SHIFTS:
             if d and e["outcomes"][f"shift_{d}"]["paddle_y"] is not None:
                 xs.append(d)
@@ -166,42 +165,27 @@ def summarize(path, player, events, episodes, seed, max_events) -> dict:
     xs, ys = np.asarray(xs, float), np.asarray(ys, float)
     gain = float((xs * ys).sum() / (xs ** 2).sum()) if len(xs) else None
     per_shift = {str(d): float(np.mean(ys[xs == d])) for d in SHIFTS if d and (xs == d).any()}
-    rng = np.random.default_rng(0)
-    if len(events) > 5 and len(xs):
-        # bootstrap over events: resample the events, recompute the slope
-        ev = [[(d, e["outcomes"][f"shift_{d}"]["paddle_y"] - e["outcomes"]["shift_0"]["paddle_y"])
-               for d in SHIFTS if d and e["outcomes"]["shift_0"]["paddle_y"] is not None
-               and e["outcomes"][f"shift_{d}"]["paddle_y"] is not None] for e in events]
-        boots = []
-        for _ in range(1000):
-            pick = [p for i in rng.integers(0, len(ev), len(ev)) for p in ev[i]]
-            if pick:
-                a = np.asarray(pick, float)
-                boots.append((a[:, 0] * a[:, 1]).sum() / (a[:, 0] ** 2).sum())
-        gain_ci = [float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))]
-    else:
-        gain_ci = None
     return {"checkpoint": str(path), "arch": player.arch, "train_view": player.train_view, "view": player.view,
             "kind": player.checkpoint.get("kind", "scratch"), "run": player.checkpoint.get("run"),
             "episodes": episodes, "seed": seed, "max_events_per_game": max_events, "shifts": list(SHIFTS),
-            "events": len(events), "gain": gain, "gain_ci": gain_ci, "mean_shift_by_d": per_shift,
-            "noise_sd": float(np.std(noise)) if noise else None, "return_rate": rates,
+            "events": len(events), "gain": gain, "mean_shift_by_d": per_shift, "return_rate": rates,
             "event_list": events}
 
 
 def default_checkpoints(root: Path) -> list[Path]:
+    """The models of Figure shortcut and of its numbers (see the module docstring)."""
     found = []
-    for arch in ("cnn", "lstm", "attn_lstm"):
+    for arch in ("cnn", "lstm", "attn_lstm_wide"):
         found += root.glob(f"scratch/{arch}/clean/seed_*/final.pt")
         found += root.glob(f"scratch/{arch}/fog/seed_*/final.pt")
         found += root.glob(f"finetune/{arch}/clean_10.0M_to_fog/seed_*/final.pt")
-    return sorted(found)
+    return sorted(p for p in found if ".aborted_" not in str(p))
 
 
 def describe(row: dict) -> str:
-    ci = row["gain_ci"] or [float("nan")] * 2
     rates = " ".join(f"{k.removeprefix('shift_')}:{v:.2f}" for k, v in row["return_rate"].items() if v is not None)
-    return f"{row['events']} events, gain {row['gain']:+.2f} [{ci[0]:+.2f},{ci[1]:+.2f}], return {rates}"
+    gain = "n/a" if row["gain"] is None else f"{row['gain']:+.2f}"
+    return f"{row['events']} events, gain {gain}, return {rates}"
 
 
 def main():
@@ -212,7 +196,7 @@ def main():
     parser.add_argument("--seed", type=int, default=10_000)
     parser.add_argument("--max-events", type=int, default=20, help="per game")
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--output", type=Path, default=Path("analysis/enemy_shift.jsonl"))
+    parser.add_argument("--output", type=Path, default=Path("results/analysis/enemy_shift.jsonl"))
     args = parser.parse_args()
     paths = args.checkpoints or default_checkpoints(args.root)
     failures = run_all(functools.partial(run, episodes=args.episodes, seed=args.seed, max_events=args.max_events),

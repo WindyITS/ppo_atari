@@ -1,30 +1,29 @@
-"""Does an agent need to move while the ball is still visible? A causal test of early commitment (E17).
+"""Ball erasure and paddle hold during one flight (Table fog_memory middle and bottom, Figure cnn_blind a,
+Sec. 5.3 and 5.5): does an agent need to see the incoming ball, or to move while it can see it?
 
-    uv run python scripts/commit_hold.py --workers 3
+    uv run python scripts/commit_hold.py                             # the paper's models, see below
 
-E8 found that the memoryless CNN wins fog + hidden paddle by moving its paddle early, while the ball is still
-visible, and barely moving inside the fog; memory agents can also move late. That is a correlation. Here the
-early movement is taken away. Each checkpoint plays games on its own view (Player: the frozen evaluation's env
-and action seeds). Every time the ball starts towards the agent, the game is saved and the flight is replayed in
-three branches with the same action seed:
+Each model plays the first --episodes (10) games of the frozen evaluation on its own view (Player: same env and
+action seeds). Every time the ball starts towards the agent, the game is saved and the flight is replayed from
+the save in four branches with the same action seed:
     control       no intervention
     hold_visible  the agent's action is replaced by NOOP from the save until the ball reaches the fog's edge
-                  (x >= 42; the same point on unfogged views), so its paddle stays where it was while the ball
-                  is visible on its way; from then on the agent plays freely (the sampling generator still draws
-                  at every step, so the free part starts from the same random stream)
-    hold_stack    the same, held for STACK more steps after the ball reaches the fog's edge: on fog + hidden
-                  paddle the CNN's 4-frame stack then no longer shows the ball when it may move again. (The
-                  paddle crosses the court in about 6 steps, so a CNN held only while the ball is visible can
-                  still read the ball's path from its last frames and get there in time.)
-    blind         no hold, but the ball is erased from every frame the agent sees, from the save until the
-                  point ends or the ball is returned past x = 40: what the agent achieves with no information
-                  about this flight at all (habit, or the rally's regularity)
-Per branch: whether the ball is returned (as in scripts/memory_interventions.py) and the distance between the
-agent's paddle and the ball when the ball reaches the paddle line. Prediction: an agent that carries the ball
-through the fog only in its paddle position (early commitment) loses the ball after hold_visible on fog + hidden
-paddle, since it can no longer see the ball when it is allowed to move; an agent with a memory of the ball can
-still move late and recovers; on views where the ball stays visible every agent should recover.
-Output: JSON lines (default analysis/commit_hold.jsonl), one row per checkpoint; reruns skip done rows.
+                  (x >= 42; the same point on views without fog), so its paddle stays where it was while the
+                  ball is visible on its way; from then on the agent plays freely (the sampling generator still
+                  draws at every step, so the free part starts from the same random stream)
+    hold_stack    the same, held for STACK (4) more steps after the ball reaches the fog's edge: on Fog+Mask the
+                  CNN's 4-frame stack then no longer shows the ball when it may move again ("the paddle is held
+                  until the ball has left the agent's frames"). The paddle crosses the court in about 6 steps,
+                  so a CNN held only while the ball is visible could still read its path from its last frames.
+    blind         no hold, but the ball erased from every frame the agent sees, from the save until the point
+                  ends or the ball is returned past x = 40 ("ball erased for the whole flight")
+Per branch: the hit rate (as in scripts/memory_interventions.py), the median distance between the agent's
+paddle and the ball when the ball reaches the paddle line, and the mean number of held steps; return_change:
+each branch's hit rate minus control's over the flights decided in both, with a bootstrap 95% interval.
+Default models: the scratch models of the three agents on Clean, Fog and Fog+Mask, and the attention agent's
+curriculum models on Fog and Fog+Mask. With at most 20 flights per game a model gives 200 replayed flights.
+Output: results/analysis/commit_hold.jsonl, one row per model, appended as each finishes; models already in
+the file are skipped.
 """
 
 import argparse
@@ -45,27 +44,17 @@ from pong_rl.analysis.batch import run_all  # noqa: E402
 from pong_rl.analysis.player import Player  # noqa: E402
 from pong_rl.analysis.rollouts import WINDOW_START  # noqa: E402
 
-PADDLE_X, RETURN_X, MAX_STEPS = 70.0, 40.0, 150
-NOOP = 0
-STACK = 4
+PADDLE_X, RETURN_X, MAX_STEPS = 70.0, 40.0, 150  # paddle line, return line, longest branch (as in enemy_shift.py)
+NOOP = 0   # the action that leaves the paddle where it is
+STACK = 4  # the CNN's frame stack
 BRANCHES = ("control", "hold_visible", "hold_stack", "blind")
 
 
-def erase_ball(obs: np.ndarray) -> np.ndarray:
-    """The observation with the ball painted out of every frame (box padded by 1 pixel)."""
-    out = obs.copy()
-    for frame in out.reshape(-1, *out.shape[-2:]):
-        box = scene.ball_box(frame, pad=1)
-        if box is not None:
-            frame[box] = scene.PONG_BG_VALUE
-    return out
-
-
 def play_branch(player: Player, branch: str) -> dict:
-    """From the save: hold the paddle (hold_visible) until the ball reaches the fog's edge; play the point out."""
+    """From the save: apply the branch's intervention (hold or erasure, see above) and play the point out."""
     previous_x, reached, gap, held = None, False, None, 0
     holding, entered = branch in ("hold_visible", "hold_stack"), None
-    transform = erase_ball if branch == "blind" else None
+    transform = scene.erase_ball if branch == "blind" else None
     extra = STACK if branch == "hold_stack" else 0
     for k in range(MAX_STEPS):
         if player.done:
@@ -148,14 +137,14 @@ def summarize(path, player, events, episodes, seed, max_events) -> dict:
 
 
 def default_checkpoints(root: Path) -> list[Path]:
+    """The models of the paper's hold and erasure results (see the module docstring)."""
     found = []
-    for arch in ("cnn", "lstm", "attn_lstm", "attn_lstm_wide"):
+    for arch in ("cnn", "lstm", "attn_lstm_wide"):
         for view in ("clean", "fog", "fog_mask"):
-            found += root.glob(f"scratch/{arch}/{view}/seed_[123]/final.pt")
-        for view in ("fog", "fog_mask"):
-            if arch.startswith("attn"):
-                found += root.glob(f"finetune/{arch}/clean_10.0M_to_{view}/seed_[123]/final.pt")
-    return sorted(found)
+            found += root.glob(f"scratch/{arch}/{view}/seed_*/final.pt")
+    for view in ("fog", "fog_mask"):
+        found += root.glob(f"finetune/attn_lstm_wide/clean_10.0M_to_{view}/seed_*/final.pt")
+    return sorted(p for p in found if ".aborted_" not in str(p))
 
 
 def describe(row: dict) -> str:
@@ -173,8 +162,8 @@ def main():
     parser.add_argument("--episodes", type=int, default=10)
     parser.add_argument("--seed", type=int, default=10_000)
     parser.add_argument("--max-events", type=int, default=20, help="per game")
-    parser.add_argument("--workers", type=int, default=3)
-    parser.add_argument("--output", type=Path, default=Path("analysis/commit_hold.jsonl"))
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--output", type=Path, default=Path("results/analysis/commit_hold.jsonl"))
     args = parser.parse_args()
     paths = args.checkpoints or default_checkpoints(args.root)
     failures = run_all(functools.partial(run, episodes=args.episodes, seed=args.seed, max_events=args.max_events),

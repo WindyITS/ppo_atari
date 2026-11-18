@@ -1,17 +1,19 @@
-"""Enemy-paddle decoy test (E5 in docs/research_plan.md): do agents read the ball's height off the enemy paddle?
+"""Whole games with an edited frame (Table interventions, Sec. 5.2 and 5.5): what does an agent win when the
+opponent's paddle is mirrored or erased, or the ball erased, in every frame it sees?
 
-    uv run python scripts/view_interventions.py --workers 10
+    uv run python scripts/view_interventions.py                      # the paper's models and edits, see below
 
-Each checkpoint plays the frozen evaluation's games on its own view three times, changing only what the model
-sees (the game itself is untouched):
+Each model plays the 30 games of the frozen evaluation on its own view (Player: same env and action seeds),
+once per edit of what the model sees (the game itself is untouched):
     none          the plain view
-    mirror_enemy  the enemy paddle shown at its mirrored height (top <-> bottom), a wrong but realistic cue
-    erase_enemy   the enemy paddle removed (as the mask view does)
-    erase_ball    the ball removed from every frame for the whole game, the agent's own returns included
-                  (added 2026-11-14, review): what a policy wins with no sight of the ball at all
-If a policy reads the ball's height from the enemy paddle, mirror_enemy should hurt it more than erase_enemy.
-Output: JSON lines (default analysis/view_interventions.jsonl), one row per checkpoint and transform; reruns
-skip rows already written.
+    mirror_enemy  the opponent's (enemy) paddle drawn at the vertically opposite height: a wrong but realistic cue
+    erase_enemy   the opponent's paddle removed (as the Mask view does)
+    erase_ball    the ball removed from every frame for the whole game, the agent's own returns included: what a
+                  policy wins with no sight of the ball at all
+The three paddle edits (none, mirror_enemy, erase_enemy) are played by every final model of the three agents;
+erase_ball by the models of ERASE_BALL_RUNS.
+Output: results/analysis/view_interventions.jsonl, one row per model and edit (field "transform"; mean_return,
+win_rate, returns of the 30 games); rows already in the file are skipped.
 """
 
 import argparse
@@ -32,22 +34,18 @@ import torch  # noqa: E402
 from pong_rl.analysis import scene  # noqa: E402
 from pong_rl.analysis.player import Player  # noqa: E402
 
-def erase_ball(obs: np.ndarray) -> np.ndarray:
-    """The observation with the ball painted out of every frame (box padded by 1 pixel)."""
-    out = obs.copy()
-    for frame in out.reshape(-1, *out.shape[-2:]):
-        box = scene.ball_box(frame, pad=1)
-        if box is not None:
-            frame[box] = scene.PONG_BG_VALUE
-    return out
-
-
+AGENTS = ("cnn", "lstm", "attn_lstm_wide")
 TRANSFORMS = {
     "none": None,
     "mirror_enemy": scene.mirror_enemy,
     "erase_enemy": lambda obs: scene.erase(obs, slice(scene.COURT_Y_MIN, scene.COURT_Y_MAX), scene.ENEMY_REGION),
-    "erase_ball": erase_ball,
+    "erase_ball": scene.erase_ball,
 }
+PADDLE_TRANSFORMS = ("none", "mirror_enemy", "erase_enemy")
+# Run folders (globs under --root) whose models also play with the ball erased: every agent on Fog+Mask (scratch,
+# and the attention agent's curriculum), and the CNN on Clean and Fog for comparison.
+ERASE_BALL_RUNS = ("scratch/*/fog_mask/seed_*", "finetune/attn_lstm_wide/clean_10.0M_to_fog_mask/seed_*",
+                   "scratch/cnn/clean/seed_*", "scratch/cnn/fog/seed_*")
 
 
 def run(path: str, transform: str, episodes: int, seed: int) -> dict:
@@ -70,38 +68,55 @@ def run(path: str, transform: str, episodes: int, seed: int) -> dict:
             "win_rate": wins / episodes, "returns": returns, "mean_length": float(np.mean(lengths))}
 
 
-def default_checkpoints(root: Path) -> list[Path]:
-    found = []
-    for arch in ("cnn", "lstm", "attn_lstm"):
-        found += root.glob(f"scratch/{arch}/*/seed_*/final.pt")
-        found += root.glob(f"finetune/{arch}/clean_10.0M_to_*/seed_*/final.pt")
-    return sorted(p for p in found if ".aborted_" not in str(p) and "__" not in p.parent.parent.name)
+def finals(root: Path, pattern: str) -> list[Path]:
+    """final.pt of the finished runs matching a run-folder glob, agents of the paper only."""
+    return sorted(p for p in root.glob(f"{pattern}/final.pt")
+                  if p.relative_to(root).parts[1] in AGENTS and ".aborted_" not in str(p))
+
+
+def default_jobs(root: Path) -> list[tuple[str, str]]:
+    """(checkpoint, transform) pairs of the paper (see the module docstring)."""
+    models = finals(root, "scratch/*/*/seed_*") + finals(root, "finetune/*/clean_10.0M_to_*/seed_*")
+    models = [p for p in models if "__" not in p.parent.parent.name]  # no control runs
+    jobs = [(str(p), t) for p in models for t in PADDLE_TRANSFORMS]
+    erase = sorted({p for pattern in ERASE_BALL_RUNS for p in finals(root, pattern)})
+    return jobs + [(str(p), "erase_ball") for p in erase]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path("checkpoints"))
-    parser.add_argument("--checkpoints", nargs="+", type=Path, default=None)
-    parser.add_argument("--transforms", nargs="+", choices=list(TRANSFORMS), default=["none", "mirror_enemy", "erase_enemy"])
+    parser.add_argument("--checkpoints", nargs="+", type=Path, default=None,
+                        help="play these instead of the default models, with --transforms")
+    parser.add_argument("--transforms", nargs="+", choices=list(TRANSFORMS), default=list(TRANSFORMS))
     parser.add_argument("--episodes", type=int, default=30)
     parser.add_argument("--seed", type=int, default=10_000)
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--output", type=Path, default=Path("analysis/view_interventions.jsonl"))
+    parser.add_argument("--output", type=Path, default=Path("results/analysis/view_interventions.jsonl"))
     args = parser.parse_args()
-    paths = args.checkpoints or default_checkpoints(args.root)
+    if args.checkpoints:
+        candidates = [(str(p), t) for p in args.checkpoints for t in args.transforms]
+    else:
+        candidates = [(p, t) for p, t in default_jobs(args.root) if t in args.transforms]
     done = set()
     if args.output.is_file():
         for line in args.output.read_text().splitlines():
-            if line.strip():
+            try:
                 row = json.loads(line)
-                done.add((row["checkpoint"], row["transform"], row["episodes"], row["seed"]))
-    jobs = [(str(p), t) for p in paths for t in args.transforms if (str(p), t, args.episodes, args.seed) not in done]
-    print(f"{len(paths)} checkpoints, {len(jobs)} jobs to run, {args.workers} workers", flush=True)
+            except json.JSONDecodeError:  # a torn last line from an interrupted run: that job runs again
+                continue
+            done.add((row["checkpoint"], row["transform"], row["episodes"], row["seed"]))
+    jobs = [(p, t) for p, t in candidates if (p, t, args.episodes, args.seed) not in done]
+    print(f"{len(candidates)} jobs, {len(jobs)} to run, {args.workers} workers", flush=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    if args.output.is_file() and args.output.stat().st_size and not args.output.read_bytes().endswith(b"\n"):
+        with args.output.open("a") as stream:  # close a torn last line so the next row starts on its own
+            stream.write("\n")
     failures = 0
     started = time.time()
+    context = multiprocessing.get_context("spawn")
     with args.output.open("a", encoding="utf-8") as stream, \
-            concurrent.futures.ProcessPoolExecutor(args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+            concurrent.futures.ProcessPoolExecutor(args.workers, mp_context=context) as pool:
         futures = {pool.submit(run, p, t, args.episodes, args.seed): (p, t) for p, t in jobs}
         for count, future in enumerate(concurrent.futures.as_completed(futures), 1):
             p, t = futures[future]
@@ -111,7 +126,7 @@ def main():
                 stream.flush()
                 print(f"[{count}/{len(jobs)}] {p} {t}: {row['mean_return']:+.1f}, wins {row['win_rate']:.0%} "
                       f"({time.time() - started:.0f} s)", flush=True)
-            except Exception as exc:
+            except Exception as exc:  # report and carry on; a rerun retries it
                 failures += 1
                 print(f"[{count}/{len(jobs)}] {p} {t}: FAILED {exc!r}", file=sys.stderr, flush=True)
     sys.exit(1 if failures else 0)

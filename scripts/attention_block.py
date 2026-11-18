@@ -1,40 +1,33 @@
-"""Does the attention-LSTM remember only what it looked at? A causal test (E10, docs/research_plan.md).
+"""Attention block (Sec. 3.4, Table tools; Table attention, Sec. 5.4): does the attention agent remember only
+what it looked at?
 
-    uv run python scripts/attention_block.py --workers 4
+    uv run python scripts/attention_block.py                         # the paper's models, see below
 
-Each attn_lstm checkpoint plays games on its own view (Player; env seeds --seed, --seed + 1, ..., chosen apart
-from the frozen evaluation's 10000-10029 so the probe below is tested on games it was not fit on). Every time
-the ball starts towards the agent, the game is saved and the flight is replayed in four branches:
-    control      no intervention
-    control_b    no intervention, another action seed (sampling-noise floor)
-    block_ball   while the ball is visible on its way to the fog (from the save until it reaches x >= 42), the
-                 agent may not attend to the 3x3 block of attention cells around the ball (columns limited to
-                 1-5, between the paddles, so neither paddle's cells are ever blocked)
-    block_sham   the same 3x3 block at the vertically mirrored height (moved further if it would overlap the
-                 ball's block): as much attention removed, but not from the ball
-    erase_ball   over the same steps, the ball is painted out of the frame the model sees (its 1-pixel-padded
-                 box): nothing about the ball reaches the network at all. Compared with block_ball it measures
-                 how much of the ball still gets past the attention block; run also on the plain lstm (which
-                 has only control, control_b and erase_ball) as a reference without attention
-All branches except control_b share one action seed. Per branch: whether the ball is returned (as in
-scripts/memory_interventions.py) and how well a linear probe reads the hidden ball's height from memory while
-the ball is in the agent's half and hidden. The probe (ridge on [h, c] -> ball height, penalty chosen by
-game-grouped cross-validation) is fit on the checkpoint's own recording (scripts/record_rollouts.py, same
-steps: hidden ball inside the agent's half). In the control branch the script also records how much attention
-went to the ball's own cell while it was visible, for the correlational version of the question.
-Output: JSON lines (default analysis/attention_block.jsonl; the first run, attn_lstm only and without erase_ball,
-is archive/analysis/attention_block.v1.jsonl on the host), one row per checkpoint; reruns skip done rows.
-
---controls (E16, review of 2026-11-13) replays the same flights in branches that test whether the block works
-by removing the ball or by disturbing the network, and writes them to analysis/attention_block_controls.jsonl:
-    control, block_ball, erase_ball   as above (so the controls are compared on the same flights)
-    block_matched  at each step the cells with the most attention outside the ball's block and the paddles'
-                   columns are blocked until they hold at least as much attention as the ball's block: the same
-                   attention mass removed as by block_ball, but not from the ball (the sham removes less)
-    erase_block    the ball erased and its block blocked: any harm beyond erase_ball is not about the ball
-Every branch also records the attention mass its block removed (from a side-effect-free forward pass before the
-step) and the error of a second probe, for the agent's own paddle height (always visible): a block that only
-removes the ball should leave that probe as good as in control.
+Run it after scripts/record_rollouts.py: the memory probe below is fit on each model's recording. Each model
+plays games on its own view (Player; env seeds --seed, --seed + 1, ..., chosen apart from the frozen
+evaluation's 10000-10029 so that the probe is tested on games it was not fit on). Every time the ball starts
+towards the agent, the game is saved and the flight is replayed from the save in four branches with the same
+action seed:
+    control        no intervention
+    block_ball     while the ball is visible on its way to the fog (from the save until it reaches x >= 42),
+                   no attention head may attend to the 3x3 block of cells around the ball (columns limited to
+                   1-5, between the paddles, so neither paddle's cells are ever blocked): the softmax of
+                   Eq. (1) runs over the other cells only
+    block_matched  the control block: at each of those steps, the cells with the most attention outside the
+                   ball's block and the paddles' columns are blocked instead, taken in order until they hold at
+                   least as much attention as the ball's block: the same attention removed, not from the ball
+    erase_ball     over the same steps, the ball painted out of the frame the model sees: nothing about the
+                   ball reaches the network at all (the reference for what block_ball can at most remove)
+Per branch: the hit rate (returned / decided flights, as in scripts/memory_interventions.py), the attention
+mass the block removed (removed_attention, from a side-effect-free forward pass before each blocked step), and
+how well a linear probe reads the hidden ball's height from the LSTM state while the ball is hidden in the
+agent's half (probe_mae in pixels: the "memory error" of Table attention; probe_r2). The probe (ridge regression
+of the ball's height on [h, c], penalty chosen by game-grouped cross-validation) is fit on the hidden steps of
+the model's own recording. "paired": each branch minus control over the same flights (probe error, hit rate),
+with a bootstrap 95% interval.
+Default models: the attention agent's scratch and curriculum models on Fog+Mask (200 flights each).
+Output: results/analysis/attention_block_controls.jsonl, one row per model, appended as each finishes; models
+already in the file are skipped.
 """
 
 import argparse
@@ -55,20 +48,20 @@ from pong_rl.analysis.batch import run_all  # noqa: E402
 from pong_rl.analysis.player import Player  # noqa: E402
 from pong_rl.analysis.rollouts import WINDOW_END, WINDOW_START, incoming_passes, load  # noqa: E402
 
-GRID, CELL = 7, 12
-BLOCK_COLUMNS = (1, 5)  # attention-grid columns strictly between the paddles (enemy: 0, agent: 6)
+GRID, CELL = 7, 12      # the encoder's 7x7 map, read as 12-pixel cells of the 84x84 frame
+BLOCK_COLUMNS = (1, 5)  # attention-grid columns strictly between the paddles (opponent: 0, agent: 6)
 ALPHAS = (0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0)
-PADDLE_X, RETURN_X, MAX_STEPS = 70.0, 40.0, 150
-BRANCHES = ("control", "control_b", "block_ball", "block_sham", "erase_ball")
-LSTM_BRANCHES = ("control", "control_b", "erase_ball")
-CONTROL_BRANCHES = ("control", "block_ball", "block_matched", "erase_ball", "erase_block")
-CONTROLS = False  # set by --controls
+PADDLE_X, RETURN_X, MAX_STEPS = 70.0, 40.0, 150  # paddle line, return line, longest branch (as in enemy_shift.py)
+BRANCHES = ("control", "block_ball", "block_matched", "erase_ball")
 
 
-def branches_for(arch: str) -> tuple:
-    if CONTROLS:
-        return CONTROL_BRANCHES
-    return BRANCHES if arch.startswith("attn_lstm") else LSTM_BRANCHES
+def block_around(row: int, col: int) -> np.ndarray:
+    """bool (49,): the 3x3 block of cells centred on (row, col), clipped to the grid and to BLOCK_COLUMNS."""
+    mask = np.zeros((GRID, GRID), bool)
+    rows = slice(max(0, row - 1), min(GRID, row + 2))
+    cols = slice(max(BLOCK_COLUMNS[0], col - 1), min(BLOCK_COLUMNS[1] + 1, col + 2))
+    mask[rows, cols] = True
+    return mask.reshape(-1)
 
 
 def matched_block(weights: np.ndarray, ball_block: np.ndarray) -> np.ndarray:
@@ -86,42 +79,16 @@ def matched_block(weights: np.ndarray, ball_block: np.ndarray) -> np.ndarray:
     return mask
 
 
-def erase_ball(obs: np.ndarray) -> np.ndarray:
-    """The observation with the ball painted out of every frame (box padded by 1 pixel)."""
-    out = obs.copy()
-    for frame in out.reshape(-1, *out.shape[-2:]):
-        box = scene.ball_box(frame, pad=1)
-        if box is not None:
-            frame[box] = scene.PONG_BG_VALUE
-    return out
-
-
-def block_around(row: int, col: int) -> np.ndarray:
-    """bool (49,): the 3x3 block of cells centred on (row, col), clipped to the grid and to BLOCK_COLUMNS."""
-    mask = np.zeros((GRID, GRID), bool)
-    rows = slice(max(0, row - 1), min(GRID, row + 2))
-    cols = slice(max(BLOCK_COLUMNS[0], col - 1), min(BLOCK_COLUMNS[1] + 1, col + 2))
-    mask[rows, cols] = True
-    return mask.reshape(-1)
-
-
 def ball_cell(x: float, y: float) -> tuple[int, int]:
     return int(np.clip(y // CELL, 0, GRID - 1)), int(np.clip(x // CELL, 0, GRID - 1))
 
 
-def sham_row(row: int) -> int:
-    """A row for the sham block: the mirrored height, pushed away so the two 3x3 blocks do not overlap."""
-    mirrored = GRID - 1 - row
-    if abs(mirrored - row) >= 3:
-        return mirrored
-    return row + 3 if row + 3 <= GRID - 1 else row - 3
-
-
-# ----- the probe -----
+# ----- the memory probe -----
 
 def fit(X, y, alpha):
+    """Ridge regression on standardised inputs; returns the prediction function."""
     mean, std = X.mean(0), X.std(0)
-    std = np.where(std < 1e-4, np.inf, std)
+    std = np.where(std < 1e-4, np.inf, std)  # features constant on the training games (dead units) are dropped
     Z = (X - mean) / std
     ym = y.mean()
     beta = np.linalg.solve(Z.T @ Z + alpha * np.eye(Z.shape[1]), Z.T @ (y - ym))
@@ -133,14 +100,14 @@ def r2(y, p):
     return float(1 - ((y - p) ** 2).sum() / ss) if ss > 0 else float("nan")
 
 
-def train_probe(recording: Path, target: str = "ball_y") -> tuple:
-    """Ridge probe [h, c] -> target (ball_y or agent_y) on the hidden steps of incoming passes; returns
-    (predict, cv R^2)."""
+def train_probe(recording: Path) -> tuple:
+    """Ridge probe [h, c] -> ball height on the hidden steps of the recording's incoming passes, its penalty
+    chosen by 5-fold cross-validation over games; returns (predict, cross-validated R^2)."""
     arrays, _ = load(recording)
     passes = incoming_passes(arrays)
     rows = np.concatenate([p.rows[p.hidden] for p in passes])
     X = np.concatenate([arrays["h"], arrays["c"]], axis=1)[rows].astype(float)
-    y = arrays[target][rows].astype(float)
+    y = arrays["ball_y"][rows].astype(float)
     groups = arrays["game"][rows]
     keep = np.isfinite(y)
     X, y, groups = X[keep], y[keep], groups[keep]
@@ -160,13 +127,14 @@ def train_probe(recording: Path, target: str = "ball_y") -> tuple:
 
 # ----- the experiment -----
 
-def play_branch(player: Player, branch: str, probe, paddle_probe=None) -> dict:
+def play_branch(player: Player, branch: str, probe) -> dict:
+    """From the save: apply the branch's intervention while the ball is visible before the fog, read the probe
+    while it is hidden in the agent's half, and play the point out."""
     previous_x, reached = None, False
-    errors, truth, preds, looked, removed, paddle_errors = [], [], [], [], [], []
+    errors, truth, preds, removed = [], [], [], []
 
     def result(outcome):
-        return {"outcome": outcome, "errors": errors, "truth": truth, "preds": preds, "looked": looked,
-                "removed": removed, "paddle_errors": paddle_errors}
+        return {"outcome": outcome, "errors": errors, "truth": truth, "preds": preds, "removed": removed}
 
     for k in range(MAX_STEPS):
         if player.done:
@@ -174,38 +142,25 @@ def play_branch(player: Player, branch: str, probe, paddle_probe=None) -> dict:
         where = player.scene_now()
         x, y = where["ball_x"], where["ball_y"]
         blocked, transform = None, None
-        before_fog = x == x and x < WINDOW_START
-        if before_fog and branch in ("erase_ball", "erase_block"):
-            transform = erase_ball
-        if before_fog and branch in ("block_ball", "block_sham", "block_matched", "erase_block"):
-            row, col = ball_cell(x, y)
-            ball_block = block_around(row, col)
-            seen = player.obs if transform is None else transform(player.obs)
-            weights = player.forward(seen, player.state)[2]["attention"].mean(0)  # no side effects
-            if branch == "block_sham":
-                blocked = block_around(sham_row(row), col)
-            elif branch == "block_matched":
-                blocked = matched_block(weights, ball_block)
-            else:
-                blocked = ball_block
+        before_fog = x == x and x < WINDOW_START  # x == x: the ball is on the court (not NaN)
+        if before_fog and branch == "erase_ball":
+            transform = scene.erase_ball
+        if before_fog and branch in ("block_ball", "block_matched"):
+            ball_block = block_around(*ball_cell(x, y))
+            weights = player.forward(player.obs, player.state)[2]["attention"].mean(0)  # no side effects
+            blocked = ball_block if branch == "block_ball" else matched_block(weights, ball_block)
             removed.append(float(weights[blocked].sum()))
         if not reached and x == x and x >= PADDLE_X:
             reached = True
         if reached and x == x and previous_x is not None and x < previous_x and x < RETURN_X:
             return result("returned")
         step = player.step(transform=transform, blocked=blocked)
-        if before_fog and branch == "control" and "attention" in step.internals:
-            row, col = ball_cell(x, y)
-            looked.append(float(step.internals["attention"][:, row * GRID + col].sum()))
         inside = x == x and WINDOW_START <= x < WINDOW_END and not where["visible"] and not reached
-        if inside:
-            memory = np.concatenate([step.internals["h"], step.internals["c"]])
-            p = float(probe(memory)[0])
+        if inside:  # the ball is hidden in the agent's half: what does the memory say about its height?
+            p = float(probe(np.concatenate([step.internals["h"], step.internals["c"]]))[0])
             preds.append(p)
             truth.append(float(y))
             errors.append(abs(p - y))
-            if paddle_probe is not None and where["agent_y"] == where["agent_y"]:
-                paddle_errors.append(abs(float(paddle_probe(memory)[0]) - where["agent_y"]))
         if step.reward != 0:
             return result("returned" if step.reward > 0 else "missed")
         previous_x = x if x == x else previous_x
@@ -220,13 +175,10 @@ def recording_for(checkpoint: Path, rollouts: Path) -> Path:
     return rollouts / f"{name}.npz"
 
 
-def run(path: Path, episodes: int, seed: int, max_events: int, rollouts: Path, controls: bool = False) -> dict:
-    global CONTROLS
-    CONTROLS = controls  # set here too: worker processes may not inherit main()'s setting
+def run(path: Path, episodes: int, seed: int, max_events: int, rollouts: Path) -> dict:
     torch.set_num_threads(1)
     recording = recording_for(path, rollouts)
     probe, probe_r2 = train_probe(recording)
-    paddle_probe = train_probe(recording, "agent_y")[0] if CONTROLS else None
     player = Player(path)
     events = []
     try:
@@ -237,17 +189,17 @@ def run(path: Path, episodes: int, seed: int, max_events: int, rollouts: Path, c
                 where = player.scene_now()
                 x = where["ball_x"]
                 if x != x or (previous_x is not None and x < previous_x):
-                    armed = True
+                    armed = True  # ball gone or heading to the opponent: the next flight our way may trigger
                 incoming = x == x and previous_x is not None and x > previous_x and x < WINDOW_START
                 if armed and incoming and count < max_events:
                     armed, count = False, count + 1
                     saved = player.save()
                     branch_seed = zlib.crc32(f"{seed + game}:{player.t}".encode())
                     outcomes = {}
-                    for branch in branches_for(player.arch):
-                        player.load(saved, reseed=branch_seed + (1 if branch == "control_b" else 0))
-                        outcomes[branch] = play_branch(player, branch, probe, paddle_probe)
-                    player.load(saved)
+                    for branch in BRANCHES:
+                        player.load(saved, reseed=branch_seed)
+                        outcomes[branch] = play_branch(player, branch, probe)
+                    player.load(saved)  # back to the original game, unperturbed
                     events.append({"game": game, "t": player.t, "outcomes": outcomes})
                 player.step()
                 previous_x = x if x == x else previous_x
@@ -258,8 +210,7 @@ def run(path: Path, episodes: int, seed: int, max_events: int, rollouts: Path, c
 
 def summarize(path, player, events, probe_r2, recording, episodes, seed) -> dict:
     per_branch = {}
-    names = branches_for(player.arch)
-    for b in names:
+    for b in BRANCHES:
         outcomes = [e["outcomes"][b]["outcome"] for e in events]
         decided = [o for o in outcomes if o != "undecided"]
         truth = np.concatenate([e["outcomes"][b]["truth"] for e in events]) if events else np.array([])
@@ -267,40 +218,25 @@ def summarize(path, player, events, probe_r2, recording, episodes, seed) -> dict
         per_branch[b] = {"return_rate": sum(o == "returned" for o in decided) / len(decided) if decided else None,
                          "probe_mae": float(np.mean(np.abs(preds - truth))) if len(truth) else None,
                          "probe_r2": r2(truth, preds) if len(truth) > 20 else None, "hidden_steps": int(len(truth))}
-        removed = [v for e in events for v in e["outcomes"][b].get("removed", [])]
-        paddle = [v for e in events for v in e["outcomes"][b].get("paddle_errors", [])]
+        removed = [v for e in events for v in e["outcomes"][b]["removed"]]
         if removed:
             per_branch[b]["removed_attention"] = float(np.mean(removed))
-        if paddle:
-            per_branch[b]["paddle_probe_mae"] = float(np.mean(paddle))
-    # paired per-event differences against control (events where both have hidden steps)
+    # paired per-flight differences against control (flights where both have hidden steps / were decided)
     paired = {}
-    for b in names[1:]:
+    for b in BRANCHES[1:]:
         d = [np.mean(e["outcomes"][b]["errors"]) - np.mean(e["outcomes"]["control"]["errors"])
              for e in events if e["outcomes"][b]["errors"] and e["outcomes"]["control"]["errors"]]
         r = [(e["outcomes"][b]["outcome"] == "returned") - (e["outcomes"]["control"]["outcome"] == "returned")
              for e in events if "undecided" not in (e["outcomes"][b]["outcome"], e["outcomes"]["control"]["outcome"])]
         paired[b] = {"mae_change": bootstrap(np.asarray(d, float)), "return_change": bootstrap(np.asarray(r, float))}
-    # correlational: attention on the ball's cell before the fog vs probe error in the fog (control branch)
-    if CONTROLS:  # the correlational measure needs control_b's companion analysis; not repeated here
-        return {"checkpoint": str(path), "arch": player.arch, "train_view": player.train_view, "view": player.view,
-                "kind": player.checkpoint.get("kind", "scratch"), "run": player.checkpoint.get("run"),
-                "episodes": episodes, "seed": seed, "events": len(events), "recording": str(recording),
-                "probe_cv_r2": probe_r2, "branches": per_branch, "paired": paired}
-    looked = [np.mean(e["outcomes"]["control"]["looked"]) for e in events
-              if e["outcomes"]["control"]["looked"] and e["outcomes"]["control"]["errors"]]
-    error = [np.mean(e["outcomes"]["control"]["errors"]) for e in events
-             if e["outcomes"]["control"]["looked"] and e["outcomes"]["control"]["errors"]]
-    correlation = spearman(np.asarray(looked), np.asarray(error)) if len(looked) > 10 else None
     return {"checkpoint": str(path), "arch": player.arch, "train_view": player.train_view, "view": player.view,
             "kind": player.checkpoint.get("kind", "scratch"), "run": player.checkpoint.get("run"),
             "episodes": episodes, "seed": seed, "events": len(events), "recording": str(recording),
-            "probe_cv_r2": probe_r2, "branches": per_branch, "paired": paired,
-            "looked_vs_error": {"spearman": correlation, "n": len(looked),
-                                "looked_mean": float(np.mean(looked)) if looked else None}}
+            "probe_cv_r2": probe_r2, "branches": per_branch, "paired": paired}
 
 
 def bootstrap(d: np.ndarray, n: int = 2000) -> list | None:
+    """[mean, 2.5th, 97.5th percentile of the bootstrapped mean], or None with fewer than 5 values."""
     if len(d) < 5:
         return None
     rng = np.random.default_rng(0)
@@ -308,52 +244,39 @@ def bootstrap(d: np.ndarray, n: int = 2000) -> list | None:
     return [float(d.mean()), float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))]
 
 
-def spearman(a: np.ndarray, b: np.ndarray) -> float:
-    ra, rb = np.argsort(np.argsort(a)), np.argsort(np.argsort(b))
-    return float(np.corrcoef(ra, rb)[0, 1])
-
-
 def default_checkpoints(root: Path) -> list[Path]:
-    found = []
-    for arch in ("attn_lstm", "lstm"):
-        for view in ("fog_mask", "fog"):
-            found += root.glob(f"scratch/{arch}/{view}/seed_*/final.pt")
-            found += root.glob(f"finetune/{arch}/clean_10.0M_to_{view}/seed_*/final.pt")
-    return sorted(found)
+    """The attention agent's scratch and curriculum models on Fog+Mask."""
+    found = list(root.glob("scratch/attn_lstm_wide/fog_mask/seed_*/final.pt"))
+    found += root.glob("finetune/attn_lstm_wide/clean_10.0M_to_fog_mask/seed_*/final.pt")
+    return sorted(p for p in found if ".aborted_" not in str(p))
 
 
 def describe(row: dict) -> str:
-    b, p = row["branches"], row["paired"]
+    b = row["branches"]
+
     def f(v, d=2):
-        return "–" if v is None else f"{v:.{d}f}"
+        return "-" if v is None else f"{v:.{d}f}"
     return (f"{row['events']} events, probe cv R2 {f(row['probe_cv_r2'])}; return " +
             " ".join(f"{k}:{f(v['return_rate'])}" for k, v in b.items()) + "; probe MAE " +
-            " ".join(f"{k}:{f(v['probe_mae'], 1)}" for k, v in b.items()) +
-            ("" if "looked_vs_error" not in row else f"; looked-vs-error rho {f(row['looked_vs_error']['spearman'])}"))
+            " ".join(f"{k}:{f(v['probe_mae'], 1)}" for k, v in b.items()))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=Path("checkpoints"))
     parser.add_argument("--checkpoints", nargs="+", type=Path, default=None)
-    parser.add_argument("--rollouts", type=Path, default=Path("analysis/rollouts"))
+    parser.add_argument("--rollouts", type=Path, default=Path("results/analysis/rollouts"))
     parser.add_argument("--episodes", type=int, default=10)
     parser.add_argument("--seed", type=int, default=20_000)
     parser.add_argument("--max-events", type=int, default=20, help="per game")
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--output", type=Path, default=None,
-                        help="default analysis/attention_block.jsonl (analysis/attention_block_controls.jsonl with --controls)")
-    parser.add_argument("--controls", action="store_true", help="the E16 control branches (see above)")
+    parser.add_argument("--output", type=Path, default=Path("results/analysis/attention_block_controls.jsonl"))
     args = parser.parse_args()
-    global CONTROLS
-    CONTROLS = args.controls
-    if args.output is None:
-        args.output = Path("analysis/attention_block_controls.jsonl" if CONTROLS else "analysis/attention_block.jsonl")
+    # Paths relative to the repository root, so that rows match on resume and recording_for() finds the run.
     paths = [p.resolve().relative_to(Path.cwd()) if p.is_absolute() else p
              for p in (args.checkpoints or default_checkpoints(args.root))]
     failures = run_all(functools.partial(run, episodes=args.episodes, seed=args.seed, max_events=args.max_events,
-                                         rollouts=args.rollouts, controls=CONTROLS), paths, args.output, "checkpoint",
-                       args.workers,
+                                         rollouts=args.rollouts), paths, args.output, "checkpoint", args.workers,
                        describe)
     sys.exit(1 if failures else 0)
 
