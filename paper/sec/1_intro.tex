@@ -1,0 +1,42 @@
+\section{Introduction}
+\label{sec:intro}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\linewidth]{views}
+    \caption{\textbf{Four views of one game.} The game is the same in all four; only the frame given to the
+    agent changes. Each panel shows the frame at the moment the opponent hits the ball, and the line traces
+    the flight that follows: solid where the agent sees the ball, dashed where it does not.}
+    \label{fig:views}
+\end{figure*}
+
+An agent that keeps acting correctly when an object goes out of sight must carry that object in an internal
+state. Recurrent layers and attention are the standard tools for this, and a high score on a task with
+occlusion is usually taken as evidence that they are used. This is not safe: deep networks prefer the cue
+that is cheapest to learn~\cite{geirhos2020shortcut}. Atari Pong~\cite{mnih2015human} is a known example. Its
+built-in opponent follows the ball closely, so agents learn to watch the opponent's paddle rather than
+the ball~\cite{delfosse2024interpretable}.
+
+We use this shortcut to ask when an agent actually relies on memory. The game is never modified; only the
+image given to the agent is (\cref{fig:views}). A \emph{fog} hides the ball in the agent's half of the
+court. A \emph{mask} hides the opponent's paddle. Under fog alone the paddle still shows where the ball is.
+With both, nothing on the screen does, and the agent can only know where the ball will arrive from how it
+was moving before it disappeared.
+
+We train three agents on these views, a frame-stacking CNN, a CNN--LSTM and an attention--LSTM, and then test
+what each one uses to play: we read its internal state with linear probes and we intervene on its input, its
+memory and its attention. Our findings are:
+\begin{itemize}
+    \item \textbf{Hiding the ball is not enough.} Under fog, every agent needs the opponent's paddle,
+    whatever its architecture: all 18 models lose nearly every point when it is erased
+    (\cref{sec:shortcut}).
+    \item \textbf{Hiding both makes the recurrent agents depend on memory.} Wiping the LSTM's memory as the
+    ball disappears costs little under fog and most hits when the paddle is hidden too
+    (\cref{sec:memory}).
+    \item \textbf{Attention can be the way into memory.} In two of the four attention models that win the
+    hardest view, blocking attention to the visible ball is nearly as harmful as erasing it
+    (\cref{sec:attention}).
+    \item \textbf{Winning does not prove memory.} The memoryless CNN also wins the hardest view, while
+    hitting most balls it never sees in flight (\cref{sec:cnn}).
+\end{itemize}
+In short, an architecture tells what an agent can use, not what it does use.

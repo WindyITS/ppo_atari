@@ -1,0 +1,177 @@
+\section{Experiments and Results}
+\label{sec:results}
+
+We call \lstm{} and \attn{} the \emph{recurrent} agents.
+
+\subsection{Which views can each agent win?}
+\label{sec:returns}
+
+\Cref{tab:returns} gives the return of every final model on the view it was trained on.
+
+\begin{table}[H]
+    \centering
+    \footnotesize
+    \input{numbers/table_returns}
+    \caption{\textbf{Return on the training view}, mean of three seeds. The subscript $(k/3)$ gives the
+    number of seeds with a positive return when it is not three.}
+    \label{tab:returns}
+\end{table}
+
+On \clean{}, \mask{} and \fog{}, every agent wins with every seed, under both recipes. Only \fogmask{}
+separates them:
+\begin{itemize}
+    \item \emph{Scratch.} \lstm{} wins with all three seeds and \attn{} with one. \cnn{} wins clearly
+    with two ($+19.8$, $+19.1$) and barely with the third ($+1.6$).
+    \item \emph{Curriculum.} \attn{} now wins with all three seeds. \cnn{} and \lstm{} lose, because 5M
+    steps are too few for them: with 15M steps on \fogmask{} from the same \clean{} models, every seed wins
+    (\cnn{} $+13.3$, $+20.5$, $+19.9$; \lstm{} $+20.7$, $+20.9$, $+18.9$).
+\end{itemize}
+Hiding the ball alone costs nothing, even to the agent without memory, and that agent, expected to lose
+\fogmask{}, wins it.
+
+\subsection{What replaces the ball under fog?}
+\label{sec:shortcut}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{shortcut}
+    \caption{\textbf{Shifting the opponent's paddle.} Hit rate when the paddle is drawn a few pixels away from
+    its true position; the ball is untouched. Lines: mean of three seeds (dots), scratch models.}
+    \label{fig:shortcut}
+\end{figure}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\linewidth]{memory}
+    \caption{\textbf{On \fogmask{} the hidden ball is stored, and used.} (a)~$R^2$ of the probe for the
+    hidden ball's height, 8 or more steps into the fog: each model (colour) joined to its untrained twin
+    (grey). (b)~Hit rate when the memory is wiped at different moments of a flight. Dots are seeds; lines
+    are means over the seeds with a positive return; faded dots are the other seeds.}
+    \label{fig:memory}
+\end{figure*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\linewidth]{attention}
+    \caption{\textbf{Attention on \fogmask{}.} (a)~One flight: weights of the ball-tracking head of an
+    \attn{} model over the frame it receives. Dashed line: edge of the fog. Ring: the hidden ball.
+    (b)~Weight of that head on the cells around the ball, for the four models that win \fogmask{}.}
+    \label{fig:attention}
+\end{figure*}
+
+\begin{table}[t]
+    \centering
+    \footnotesize
+    \input{numbers/table_interventions}
+    \caption{\textbf{Whole games with an edited frame.} Mean return of the scratch models (for \fog{}, also
+    the curriculum models) on their training view when the opponent's paddle is mirrored (drawn at the vertically opposite height) or erased, or the
+    ball is erased, in every frame. Dashes: not applicable or not run.}
+    \label{tab:interventions}
+\end{table}
+
+We edit the opponent's paddle in the frames shown to the 18 models trained on \fog{}. When it is erased
+or mirrored for whole games, the return of every model falls from between $+17.0$ and $+20.9$ to between $-21.0$ and
+$-19.9$ (\cref{tab:interventions}). A small displacement is enough: shifting the paddle by 4 or 8 pixels
+during a flight takes the hit rate of the 18 models from 0.86--1.00 to 0.01--0.46 at the worst shift
+(\cref{fig:shortcut}b shows the scratch models).
+
+As expected, the paddle replaces the ball. What matters is that it does so for every architecture: the
+agents with a memory are as lost without the paddle as the agent without one. Hiding the ball did not turn
+\fog{} into a memory task.
+
+The fog does not create this reliance either. With the ball in full view (\cref{fig:shortcut}a), the same
+shift already costs \lstm{} and \attn{} part of their hit rate, by an amount that varies with the seed,
+while the \cnn{} is unaffected. So with both cues visible the recurrent agents also lean on the paddle, and the \cnn{} does not.
+The fog makes total what was partial.
+
+\subsection{When do the recurrent agents rely on memory?}
+\label{sec:memory}
+
+\noindent\textbf{Probe.} We decode the height of the ball, 8 or more steps after it entered the fog, from
+each model and from its untrained twin (\cref{fig:memory}a). On \fog{}, the models reach an $R^2$ of
+0.96--0.99, but so do their twins (0.95--0.99): the ball can be read from the input, through the opponent's
+paddle, and the probe says nothing about memory. On \fogmask{}, the recurrent agents are far above their
+twins (\lstm{} 0.87--0.97 against 0.38--0.58; \attn{} curriculum 0.92--0.97 against 0.19--0.70), while the
+\cnn{} is not (0.40--0.57 against 0.39--0.55).
+
+\noindent\textbf{Memory wipe.} We then set the LSTM state to zero at three moments of a flight
+(\cref{fig:memory}b). For the \lstm{}, the cost of a wipe as the ball enters the agent's half grows with
+what the view hides (\cref{tab:fogmemory}, top; means of three seeds):
+\begin{itemize}
+    \item \mask{}: none (0.99 before and after). The ball is on screen, so there is nothing to remember.
+    \item \fog{}: small (from 0.98 to 0.85).
+    \item \fogmask{}: most hits (from 0.98 to 0.30, and to 0.17 if the wipe comes 7 steps later). A wipe
+    before the fog is harmless.
+\end{itemize}
+
+\begin{table}[!tb]
+    \centering
+    \footnotesize
+    \input{numbers/table_fog_memory}
+    \caption{\textbf{Three interventions, per seed.} Hit rate of scratch models unless noted. Top: 600
+    replayed flights per model. Middle and bottom: 200 (other replays than in \cref{tab:memory}); the
+    paddle is held until the ball has left the agent's frames.}
+    \label{tab:fogmemory}
+\end{table}
+
+On \fogmask{} the \attn{} agent also loses most hits to a wipe at fog entry (curriculum: from 0.95 to 0.12),
+but unlike the \lstm{} it loses some to a wipe before the fog as well (0.77), and to wipes on \fog{}
+(\cref{tab:memory}). For this agent a wipe also resets where it looks, which we do not separate from the
+loss of memory; \cref{sec:attention} tests its memory in another way. The
+\cnn{} is unaffected (0.87--0.88 in every condition).
+
+So the recurrent agents depend on a stored ball when both the ball and the paddle are hidden. Under fog
+alone the view does not require memory, and models differ. Some recurrent models do carry the ball they saw: when the ball is erased from
+their frames for a whole flight, the hit rate of five of the nine recurrent \fog{} models drops by 0.27 to
+0.79 (\cref{tab:fogmemory}, middle), while the \cnn{} is unaffected. But none of them can play without the
+paddle.
+
+\subsection{Does attention control what enters memory?}
+\label{sec:attention}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{cnn_blind}
+    \caption{\textbf{The \cnn{} hardly needs the incoming ball on \fogmask{}.} (a)~Hit rate in the untouched
+    replay (grey) and with the ball erased for the whole flight (colour), per seed, scratch models.
+    (b)~Share of balls arriving within 4 pixels of the model's usual arrival height; one dot per \fogmask{}
+    model (filled: scratch, hollow: curriculum), winners above, losers below.}
+    \label{fig:cnn}
+\end{figure}
+
+We look at the four \attn{} models that win \fogmask{}. Their attention follows the ball
+(\cref{fig:attention}). In three of them, one head puts 0.83--0.97 of its weight on the ball before the
+fog (0.18 would be uniform) and drops it once the ball is hidden; in the fourth, the best head reaches 0.40.
+
+To test whether this attention matters, we block it: while the ball is still visible, the cells around it
+are removed from every head. As a control, we block the same amount of attention on other cells
+(\cref{tab:attention}). In two models the hit rate falls from 0.98 to 0.32 and from 1.00 to 0.21, close
+to what erasing the ball does (0.15 and 0.11), and the control block changes nothing (0.96, 1.00). The
+other two models keep hitting the ball (0.95, 0.89).
+
+In two of four models, then, attention is the main way for the ball into memory, as expected. The other
+two are not explained as simply. In one, the best head tracks the ball only weakly, and the ball can reach
+memory through neighbouring cells, whose receptive fields overlap it. In the other, the probe's error under
+the block grows from 0.8 to 11.4 pixels, nearly as much as in the models that miss (\cref{tab:attention}), yet it
+keeps hitting: what it uses is not what the probe reads.
+
+\subsection{How does a memoryless agent win \fogmask{}?}
+\label{sec:cnn}
+
+We erase the ball from the agent's frames (\cref{fig:cnn}a). When it is erased for one flight, the
+recurrent agents hit only 0.06--0.15 of the balls, but the \cnn{} still hits 0.80--0.94 (0.85--0.97
+untouched): it does not track the incoming ball. Nor does it need to move
+while it can see the incoming ball: with its paddle held still from the start of the flight until its
+frames no longer show the ball, it still hits 0.77--0.92 (\cref{tab:fogmemory}, bottom). When the
+ball is erased for whole games, however, the \cnn{} loses every game (mean return $-17.2$,
+\cref{tab:interventions}).
+
+What the \cnn{} needs is the rally. Against this deterministic opponent, winning rallies are regular: in
+the games of models that win \fogmask{}, 0.71--0.95 of the balls arrive within 4 pixels of the same height
+(\cref{fig:cnn}b). This is consistent with the \cnn{} having learned where the ball comes back; we did not
+test it by making the rallies irregular. This solution takes longer to find:
+its training return turns positive after 9--11M steps, against 2.5--3.5M for the \lstm{}
+(\cref{fig:learning}).
+
+On \fogmask{}, then, the recurrent agents depend on memory, but the view does not require it. A high score
+on it does not prove that an agent remembers.

@@ -1,0 +1,22 @@
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}l ccc @{\hspace{10pt}} ccc@{}}
+\toprule
+ & \multicolumn{3}{c}{untouched} & \multicolumn{3}{c}{after the change} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+seed & 1 & 2 & 3 & 1 & 2 & 3 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{LSTM: memory wiped at fog entry}} \\
+trained on Mask & 0.98 & 0.99 & 0.99 & 0.98 & 0.99 & 0.99 \\
+trained on Fog & 0.99 & 0.95 & 0.99 & 0.90 & 0.70 & 0.96 \\
+trained on Fog+Mask & 0.98 & 0.97 & 0.98 & 0.58 & 0.20 & 0.13 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Fog models: ball erased for the flight}} \\
+CNN & 0.99 & 0.97 & 1.00 & 0.95 & 0.92 & 0.98 \\
+LSTM & 1.00 & 0.94 & 0.99 & 0.73 & 0.52 & 0.95 \\
+Attn & 0.86 & 0.94 & 0.95 & 0.33 & 0.82 & 0.94 \\
+Attn (curriculum) & 0.94 & 0.99 & 0.90 & 0.28 & 0.20 & 0.73 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Fog+Mask CNN: paddle held still}} \\
+CNN & 0.97 & 0.95 & 0.85 & 0.89 & 0.92 & 0.77 \\
+\bottomrule
+\end{tabular}

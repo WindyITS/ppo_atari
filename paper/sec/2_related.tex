@@ -1,0 +1,24 @@
+\section{Related Work}
+\label{sec:related}
+
+\noindent\textbf{Shortcut learning.} A shortcut is a decision rule that works on the training data for the
+wrong reason~\cite{geirhos2020shortcut}. Delfosse \etal~\cite{delfosse2024interpretable} showed that Pong agents
+trained from pixels rely on the opponent's paddle and fail when it is hidden. Their study is behavioural and
+the ball is always visible. We ask what agents with and without memory do when the ball is occluded, with the
+shortcut available and without it.
+
+\noindent\textbf{Memory and attention in agents.} The standard pixel agent stacks four frames in front of a
+convolutional encoder~\cite{mnih2015human} and has no memory beyond them. An LSTM~\cite{hochreiter1997long}
+after the encoder adds a learned state. Mott \etal~\cite{mott2019towards} let the LSTM read the image only
+through spatial attention and interpret the attention maps. Our third agent simplifies their design; we
+intervene on its attention instead of only reading it. Closest to our setting, Hausknecht and
+Stone~\cite{hausknecht2015deep} trained a recurrent agent on Pong with whole frames blanked at random, and
+judged its memory mainly by its score. Our occlusion is structured, and we test memory directly.
+
+\noindent\textbf{Inspecting agents.} Greydanus \etal~\cite{greydanus2018visualizing} visualise what Atari agents
+look at with saliency maps. Anand \etal~\cite{anand2019unsupervised} decode ground-truth Atari state
+variables, such as the ball's position, from learned representations with linear probes. A probe can
+succeed by learning the task itself rather than reading the representation, so it needs a
+control~\cite{hewitt2019designing}. We use the
+same probe on the agents' states with two controls: an untrained network as baseline, and interventions
+that test whether the decoded information is used.

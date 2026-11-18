@@ -1,0 +1,23 @@
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+ & & & \multicolumn{2}{c}{Opp.\ paddle} & Ball \\
+\cmidrule(lr){4-5}
+View & Agent & Plain & mirrored & erased & erased \\
+\midrule
+Clean & CNN & $+20.8$ & $+19.9$ & $+20.4$ & $-20.2$ \\
+ & LSTM & $+20.8$ & $-8.5$ & $+5.1$ & -- \\
+ & Attn & $+19.2$ & $-9.5$ & $-3.0$ & -- \\
+\addlinespace
+Fog & CNN & $+20.8$ & $-20.7$ & $-20.8$ & $+10.9$ \\
+ & LSTM & $+20.4$ & $-20.9$ & $-20.7$ & -- \\
+ & Attn & $+18.5$ & $-20.9$ & $-20.7$ & -- \\
+\addlinespace
+Fog (curric.) & CNN & $+20.3$ & $-20.8$ & $-20.1$ & -- \\
+ & LSTM & $+19.0$ & $-20.7$ & $-20.6$ & -- \\
+ & Attn & $+19.7$ & $-20.9$ & $-20.7$ & -- \\
+\addlinespace
+Fog+Mask & CNN & $+13.5$ & -- & -- & $-17.2$ \\
+ & LSTM & $+20.2$ & -- & -- & $-18.1$ \\
+ & Attn & $+1.4$ & -- & -- & $-17.8$ \\
+\bottomrule
+\end{tabular}

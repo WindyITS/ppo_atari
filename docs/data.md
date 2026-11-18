@@ -63,5 +63,11 @@ the host for the attention strip of Figure `attention`.
 The paper (since 2026-11-13) shows only the CNN, the LSTM and the wide attention agent (`attn_lstm_wide`); the
 small attention agent's rows stay in the files and in the report's history.
 
+**Course report (since 2026-11-17):** `paper/main.tex` (sections in `paper/sec/`, CVPR 2026 template; build with
+`latexmk -pdf main.tex` in `paper/`). Its figures are written to `paper/figures/` by `scripts/paper_figures/fig_*.py`
+(shared look: `style.py`), and every number it quotes is recomputed from `analysis/` and `evaluations/` by
+`scripts/paper_figures/numbers_*.py` into `paper/numbers/*.md` and `table_*.tex`. The earlier paper is in
+`archive/paper_2026-11-14/`; the `figures/` folder and `scripts/make_figures.py` below belong to it and the README.
+
 Figures: `scripts/make_figures.py` reads `analysis/` and `evaluations/` and writes `figures/<name>.pdf/.png`
 (`environments` and `views` need no data). The paper (`paper/main.tex`) includes them from `figures/`.

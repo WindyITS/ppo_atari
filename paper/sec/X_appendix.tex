@@ -1,0 +1,43 @@
+% Appendix: figures and tables only (course rule).
+\onecolumn
+\raggedbottom
+\section{Additional figures and tables}
+\label{sec:appendix}
+
+\begin{table}[H]
+    \centering
+    \footnotesize
+    \input{numbers/table_controls}
+    \caption{\textbf{The curriculum with the full budget, step by step} (\cref{sec:returns}). Return on \fogmask{} (mean of 30 evaluation games of the frozen
+    checkpoint) after a given number of steps on \fogmask{}, per seed. ``curric.\ 15M'' starts from the same
+    \clean{} models as ``curric.\ 5M'' and trains for 15M steps.}
+    \label{tab:controls}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{learning}
+    \caption{\textbf{Learning \fogmask{}} (\cref{sec:returns}). Training return (mean return of the games played during
+    training, per 0.5M steps) against steps spent on \fogmask{}, one line per seed. Dashed lines in the \cnn{} and \lstm{} panels: their 5M-step curriculum runs. Panel (d): the
+    \attn{} curriculum runs.}
+    \label{fig:learning}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \footnotesize
+    \input{numbers/table_memory}
+    \caption{\textbf{Probes and memory wipes per model} (\cref{fig:memory}). Return: on the training view.
+    Probe $R^2$: hidden ball height 8 or more steps into the fog. Hit rates over 600 replayed flights.}
+    \label{tab:memory}
+\end{table}
+
+\begin{table}[H]
+    \centering
+    \footnotesize
+    \input{numbers/table_attention}
+    \caption{\textbf{The \attn{} agent on \fogmask{}, per model} (\cref{fig:attention}). Ball head: weight
+    on the cells around the ball before and inside the fog (uniform: 0.18). Hit rates over 200 replayed
+    flights. Memory error: mean absolute error of the probe for the hidden ball's height.}
+    \label{tab:attention}
+\end{table}

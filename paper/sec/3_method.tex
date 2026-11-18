@@ -1,0 +1,124 @@
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Four views of the game}
+\label{sec:views}
+
+The agent plays the right paddle of Pong against the built-in opponent and receives $84\times84$ grayscale
+frames. A view overwrites part of each frame with the background colour before the agent sees it
+(\cref{fig:views}). The game itself, the opponent and the reward never change.
+
+\begin{table}[h]
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{@{}lll@{}}
+    \toprule
+    View & Hidden from the agent & Cues to where the ball arrives \\
+    \midrule
+    \clean{} & nothing & ball, opponent's paddle \\
+    \mask{} & opponent's paddle & ball \\
+    \fog{} & ball in the agent's half & paddle, ball before the fog \\
+    \fogmask{} & both & ball before the fog \\
+    \bottomrule
+    \end{tabular}
+    \caption{\textbf{The four views.} The fog covers the agent's half of the court (columns 42--71 of 84); the
+    agent's own paddle stays visible.}
+    \label{tab:views}
+\end{table}
+
+Under fog, an incoming ball is hidden for about 14 consecutive agent steps and reappears only at the paddle,
+too late to react. On \fog{} the opponent's paddle still indicates where the ball is. On \fogmask{} nothing
+on the screen does: this is the view meant to require memory.
+
+\subsection{Three agents}
+\label{sec:agents}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{agents}
+    \caption{\textbf{The three agents} use the same convolutional encoder and the same actor and critic
+    heads. They differ in how information crosses time steps.}
+    \label{fig:agents}
+\end{figure}
+
+The agents (\cref{fig:agents}) have the same convolutional encoder~\cite{mnih2015human}, the same heads and
+similar size (1.7M to 2.0M parameters). Each one carries information through time in a different way, and comes with a prediction. On \fog{} we
+expect every agent to use the opponent's paddle; the question is whether the agents that have a memory
+rely on it as well, and what happens on \fogmask{}.
+
+\noindent\textbf{\cnn{}: no memory.} It receives the last four frames and nothing else, far fewer than
+the 14 steps the ball spends in the fog. \emph{Expectation:} it wins every view where the ball or the
+opponent's paddle is visible and loses \fogmask{}. It is our control.
+
+\noindent\textbf{\lstm{}: a general memory.} It receives one frame per step and passes the encoder's features
+to an LSTM~\cite{hochreiter1997long} of 128 units, so it can carry the ball through the fog.
+\emph{Expectation:} if memory is used whenever it helps, the \lstm{} relies on it on \fog{} and on
+\fogmask{}; if the cheapest cue wins, only on \fogmask{}.
+
+\noindent\textbf{\attn{}: a memory fed through attention.} A simplified version of the agent of Mott
+\etal~\cite{mott2019towards}. The encoder's $7\times7$ map gives 49 cells. Each of 8 attention heads takes a
+query $q$ from the previous LSTM state, compares it with a key $k_i$ of every cell, and reads a weighted sum
+of the cells' values $v_i$:
+\begin{equation}
+    \alpha_i=\operatorname*{softmax}_i\!\big(q^\top k_i/\sqrt{d}\,\big),\qquad r=\textstyle\sum_i \alpha_i v_i .
+    \label{eq:attn}
+\end{equation}
+The read-outs $r$ of the 8 heads are the only input of the LSTM. \emph{Expectation:} it remembers only what it looked at, so
+blocking its attention to the ball before the fog should hurt as much as erasing the ball.
+
+\subsection{Training}
+\label{sec:training}
+
+All agents are trained with PPO~\cite{schulman2017proximal} and the same hyperparameters: 16 parallel games,
+rollouts of 256 steps, 4 epochs of 4 minibatches, learning rate $10^{-3}$ decayed linearly, $\gamma=0.99$,
+clipping 0.1, entropy coefficient 0.02. We use two recipes with the
+same budget of 15M agent steps:
+\begin{itemize}
+    \item \emph{Scratch}: 15M steps on the target view.
+    \item \emph{Curriculum}: 10M steps on \clean{}, then 5M on the target view.
+\end{itemize}
+The reason for the curriculum is that an occluded view asks for two things at once: learning to play, and
+learning to play without seeing. The curriculum separates them: the agent first learns the game with
+everything visible, then adapts to the missing information.
+
+Every combination of agent, view and recipe is trained with three seeds, 63 models in total.
+
+\subsection{Testing what an agent uses}
+\label{sec:tools}
+
+A high return does not say how an agent plays. We test the final models in two ways.
+
+\noindent\textbf{Reading the state.} A linear probe~\cite{anand2019unsupervised} decodes the height of the
+hidden ball from the agent's internal state (the LSTM state; for \cnn{}, its last hidden layer). It is a
+ridge regression, scored by its $R^2$ on held-out games (5-fold cross-validation over the 30 games). A probe can
+also succeed because the answer is visible in the input. To control for this, we run the same probe on an
+\emph{untrained twin}: a randomly initialised network of the same architecture, fed the same frames. Only the
+gap between a model and its twin is evidence of something learned.
+
+\noindent\textbf{Intervening on a flight.} A \emph{flight} is one passage of the ball towards the agent. We
+save the exact emulator state at the start of a flight and replay the flight twice: once untouched and once
+with one change (\cref{tab:tools}). We compare the \emph{hit rate}, the share of flights in which the agent
+returns the ball. Two untouched replays differ by at most 0.04.
+
+\begin{table}[t]
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.2\linewidth}>{\raggedright\arraybackslash}p{0.42\linewidth}>{\raggedright\arraybackslash}p{0.3\linewidth}@{}}
+    \toprule
+    Intervention & What is changed & Tests whether the agent uses \\
+    \midrule
+    Paddle edit & the opponent's paddle is erased, mirrored (drawn at the vertically opposite height), or shifted by 4 or 8 pixels, in the agent's frames & the opponent's paddle \\
+    \addlinespace
+    Ball erasure & the ball is removed from the agent's frames & the ball \\
+    \addlinespace
+    Memory wipe & the LSTM state is set to zero before the fog, as the ball enters it, or 7 steps later & its memory of the ball \\
+    \addlinespace
+    Attention block & before the fog, the $3\times3$ cells around the ball are excluded from the attention of \cref{eq:attn} & what it attended to \\
+    \bottomrule
+    \end{tabular}
+    \caption{\textbf{Interventions.} Each changes only what the agent sees or holds; the game is untouched.
+    For \cnn{}, the memory wipe replaces its frame stack by the current frame.}
+    \label{tab:tools}
+\end{table}

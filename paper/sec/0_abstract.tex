@@ -1,0 +1,16 @@
+\begin{abstract}
+When does a visual agent remember an object it can no longer see? In Atari Pong, the built-in opponent
+tracks the ball, so its paddle is a known shortcut for the ball's position. Without changing the game, we
+hide the ball in the agent's half of the court (a fog), the opponent's paddle (a mask), or both. We train
+three agents with PPO: a frame-stacking CNN, a CNN--LSTM, and an LSTM fed only through spatial attention. We
+test what each trained agent uses by probing its state and by intervening on its input, memory and
+attention. Hiding the ball is not enough to make agents depend on memory: under fog, all three play through
+the opponent's paddle and lose nearly every point without it. Some recurrent models also use
+the ball they saw, but none can play without the paddle. With the paddle hidden too, the recurrent agents
+depend on a stored ball: wiping their memory as the ball disappears makes them miss. In
+two of four attention models, blocking attention to the visible ball is nearly as harmful as erasing it. Yet
+the memoryless CNN also wins this view, by exploiting the regularity of the rallies. An
+architecture tells what an agent can use, not what it does use, and a high score under occlusion is not
+evidence of memory. Code:
+\url{https://github.com/WindyITS/ppo_atari}.
+\end{abstract}

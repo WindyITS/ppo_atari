@@ -23,5 +23,5 @@ evaluations/
 # Personal notes on paper
 personal_notes/
 
-
-
+# Slides and videos of the course presentation (kept out of the repository)
+/presentation/
