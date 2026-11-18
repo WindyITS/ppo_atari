@@ -1,3 +1,5 @@
+"""Rollout collection and the PPO update: sequences, memory across batches, timeouts and replay."""
+
 import copy
 import unittest
 from types import SimpleNamespace

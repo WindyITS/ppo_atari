@@ -1,7 +1,7 @@
 """Episode records (win, loss, draw or timeout) for training logs and evaluation reports, and their summary."""
 
-from dataclasses import asdict, dataclass
 import math
+from dataclasses import asdict, dataclass
 
 
 @dataclass(frozen=True)

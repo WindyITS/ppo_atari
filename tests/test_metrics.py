@@ -1,3 +1,5 @@
+"""Episode records and their summary (win rate, timeouts)."""
+
 import unittest
 
 from pong_rl.metrics import Episode, summarize_episodes

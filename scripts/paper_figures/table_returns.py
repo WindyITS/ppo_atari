@@ -14,7 +14,15 @@ return of a model is the mean over its 30 games of points won minus points lost 
 
 from statistics import mean
 
-from style import AGENT_NAME, AGENTS, EVALUATIONS, VIEW_NAME, VIEWS, read_jsonl, write_table
+from style import (
+    AGENT_NAME,
+    AGENTS,
+    EVALUATIONS,
+    VIEW_NAME,
+    VIEWS,
+    read_jsonl,
+    write_table,
+)
 
 RECIPES = ("scratch", "finetune")             # finetune = the curriculum
 CURRICULUM_VIEWS = ("mask", "fog", "fog_mask")

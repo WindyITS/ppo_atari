@@ -11,16 +11,20 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from style import *  # noqa: E402,F401,F403
+import gymnasium as gym
+import numpy as np
+from matplotlib.colors import to_rgba
+from matplotlib.patches import FancyBboxPatch, Rectangle
+from style import AGENT_COLOUR, AGENT_NAME, COL_W, COURT, INK, INK_2, plt, save
 
-import gymnasium as gym  # noqa: E402
-import numpy as np  # noqa: E402
-from matplotlib.colors import to_rgba  # noqa: E402
-from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
-
-from pong_rl.models import (CONV_GRID, LSTM_HIDDEN_SIZE, ATTENTION_HEADS, READOUT_SIZE,  # noqa: E402
-                            make_agent)
-from pong_rl.train import FRAME_STACK  # noqa: E402
+from pong_rl.models import (
+    ATTENTION_HEADS,
+    CONV_GRID,
+    LSTM_HIDDEN_SIZE,
+    READOUT_SIZE,
+    make_agent,
+)
+from pong_rl.train import FRAME_STACK
 
 
 class _Spaces:
@@ -74,7 +78,7 @@ def arrow(ax, x0, x1, y, label=None, dy=0.045):
 
 def frames(ax, y, n, colour):
     """n stacked 84x84 frames as small offset squares (court brown, as on the screen)."""
-    x, w = X["input"]
+    x = X["input"][0]
     side, step = 0.18, 0.025
     x0 = x - (side + (n - 1) * step) / 2
     y0 = y - (side + (n - 1) * step) / 2
@@ -88,7 +92,7 @@ def frames(ax, y, n, colour):
 
 def conv_map(ax, y, colour):
     """The 7x7 map of conv features as a small grid."""
-    x, w = X["map"]
+    x = X["map"][0]
     side = 0.21
     x0, y0 = x - side / 2, y - side / 2
     cell = side / CONV_GRID
@@ -113,7 +117,7 @@ def heads(ax, y, colour):
 
 def recurrence(ax, y, colour):
     """A small loop over the LSTM block: the state carried to the next step."""
-    x, w = X["lstm"]
+    x = X["lstm"][0]
     top = y + BOX_H / 2
     ax.annotate("", xy=(x + 0.07, top), xytext=(x - 0.07, top),
                 arrowprops=dict(arrowstyle="-|>", color=colour, lw=0.7, mutation_scale=5, shrinkA=0, shrinkB=0,

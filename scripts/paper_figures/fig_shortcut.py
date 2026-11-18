@@ -11,8 +11,19 @@ range over all 18 Fog models quoted in the text.
 """
 
 import numpy as np
-
-from style import *  # noqa: F403
+from style import (
+    AGENT_COLOUR,
+    AGENT_NAME,
+    AGENTS,
+    ANALYSIS,
+    COL_W,
+    INK,
+    VIEW_NAME,
+    panel_tag,
+    plt,
+    read_jsonl,
+    save,
+)
 
 SHIFTS = (-8, -4, 0, 4, 8)
 OFFSET = {"cnn": -0.55, "lstm": 0.0, "attn_lstm_wide": 0.55}  # px, so the seed dots do not sit on each other

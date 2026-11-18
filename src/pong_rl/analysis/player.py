@@ -10,10 +10,10 @@ and accepts interventions on what the model sees (transform) or remembers (wipe)
 whole game (environment, memory, action generator) to replay a moment under different interventions.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Callable
 
 import ale_py
 import gymnasium as gym
@@ -24,7 +24,12 @@ from pong_rl.analysis import scene
 from pong_rl.analysis.snapshot import restore, snapshot
 from pong_rl.envs import make_env
 from pong_rl.evaluate import VIEWS, _checkpoint_config, view_name
-from pong_rl.models import AttentionLSTMAgent, RecurrentAgent, make_agent, zero_lstm_state
+from pong_rl.models import (
+    AttentionLSTMAgent,
+    RecurrentAgent,
+    make_agent,
+    zero_lstm_state,
+)
 from pong_rl.train import FRAME_STACK
 
 gym.register_envs(ale_py)

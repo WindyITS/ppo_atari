@@ -22,8 +22,3 @@ wheels/
 /results/analysis/rollouts/
 
 # LaTeX build files are ignored by paper/.gitignore
-
-# Local material that is not part of the repository: set-aside files, personal notes, course presentation
-/archive/
-/personal_notes/
-/presentation/

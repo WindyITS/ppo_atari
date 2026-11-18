@@ -6,17 +6,17 @@ exactly reproducible. The paper's evaluation is 30 games from seed 10000 on each
 """
 
 import argparse
-from contextlib import contextmanager
-from datetime import datetime, timezone
 import hashlib
-from importlib.metadata import version
 import io
 import json
 import os
-from pathlib import Path
 import platform
 import sys
 import tempfile
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from importlib.metadata import version
+from pathlib import Path
 
 import gymnasium as gym
 import torch
@@ -24,7 +24,7 @@ import torch
 from pong_rl.envs import make_env
 from pong_rl.metrics import Episode, summarize_episodes
 from pong_rl.models import RecurrentAgent, make_agent, zero_lstm_state
-from pong_rl.train import FRAME_STACK
+from pong_rl.train import FRAME_STACK, portable_path
 
 # Test views: (use_fog, mask_enemy). "own" (the default) means the view the checkpoint was trained on.
 VIEWS = {"clean": (False, False), "mask": (False, True), "fog": (True, False), "fog_mask": (True, True)}
@@ -139,7 +139,7 @@ def _run_episodes(path, data, checkpoint, config, arch, episodes, seed, device, 
         summary = summarize_episodes(Episode(**{key: row[key] for key in
             ("global_step", "episode_return", "episode_length", "terminated", "truncated")}) for row in records)
         return {
-            "checkpoint": str(path.resolve()),
+            "checkpoint": portable_path(path),
             "sha256": hashlib.sha256(data).hexdigest(),
             "arch": arch,
             "training_seed": config["seed"],
@@ -214,7 +214,7 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     report = {
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "complete": False,
         "protocol": {
             "episodes_per_checkpoint": args.episodes,
@@ -225,7 +225,7 @@ def main():
             "view": args.view,
             "software_versions": software_versions(),
             "frozen_weights": True,
-            "checkpoint_paths": [str(path.resolve()) for path in args.checkpoints],
+            "checkpoint_paths": [portable_path(path) for path in args.checkpoints],
             "completed_win_rate_denominator": "completed_games (timeouts excluded; draws included)",
         },
         "results": [],

@@ -27,17 +27,17 @@ import hashlib
 import json
 import multiprocessing
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import numpy as np
+import torch
 
-from pong_rl.analysis.player import Player  # noqa: E402
+from pong_rl.analysis.player import Player
 
 AGENTS = ("cnn", "lstm", "attn_lstm_wide")
 POSITIONS = ("ball_x", "ball_y", "enemy_y", "agent_y")
@@ -97,7 +97,7 @@ def default_checkpoints(root: Path) -> list[Path]:
     for arch in AGENTS:
         found += root.glob(f"scratch/{arch}/*/seed_*/final.pt")
         found += root.glob(f"finetune/{arch}/clean_10.0M_to_*/seed_*/final.pt")
-    return sorted(p for p in found if "__" not in p.parent.parent.name and ".aborted_" not in str(p))
+    return sorted(p for p in found if "__" not in p.parent.parent.name)
 
 
 def work(job):

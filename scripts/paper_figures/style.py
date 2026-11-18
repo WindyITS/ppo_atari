@@ -2,9 +2,9 @@
 
 Paths: the scripts read the result files in results/analysis/ and results/evaluations/ and write
 results/figures/<name>.pdf/.png and results/tables/<name>.tex, which the paper (paper/main.tex) includes.
-Each script in this folder imports this module, so that all figures read as one system:
-
-    from style import *            # run as: uv run python scripts/paper_figures/<name>.py
+Each script in this folder imports from this module the names it uses (paths, page sizes, colours, names, plt
+and the helpers below), so that all figures read as one system; run each as
+uv run python scripts/paper_figures/<name>.py (it imports this file from its own folder).
 
 Rules the figures follow
 - Width is exactly one column (COL_W) or the full text width (FULL_W), so the PDF is included at scale 1 and
@@ -21,7 +21,7 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "results"
@@ -48,7 +48,6 @@ INK = "#0b0b0b"       # text, axis labels
 INK_2 = "#52514e"     # ticks, secondary text
 NEUTRAL = "#8a8985"   # reference lines, untrained baselines, "other" marks
 GRID = "#e4e3df"
-BAD = "#c8362b"       # only for marking an intervention / damage, never for an agent
 # The game's own colours, for drawings of the screen.
 COURT, FOG_TINT, BALL = "#904a14", "#c39876", "#ececec"
 

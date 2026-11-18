@@ -1,4 +1,4 @@
-"""Where the attention agent looks while a ball comes towards it (Figure attention, Table attention, Sec. 5.4).
+"""Where the attention agent looks while a ball comes towards it (Figure 5, Table 8, Sec. 5.4).
 
     uv run python scripts/attention_maps.py summary      # panel (b) and the "ball head" columns of the table
     uv run python scripts/attention_maps.py strip        # panel (a): one flight of one model
@@ -7,8 +7,9 @@ summary  For every recording of the attention agent on its own view (scripts/rec
          frozen-evaluation games), each flight towards the agent is aligned on the step the ball enters the
          agent's half (x >= 42, where the fog starts), from STEPS_BEFORE steps before to STEPS_AFTER after.
          At each step it measures the attention weight on two targets, located on the unoccluded frame:
-           ball          the 3x3 attention cells around the ball (as in scripts/attention_block.py), also while
-                         the ball is hidden by the fog
+           ball          the 3x3 attention cells around the ball, clipped to the grid only (the block of
+                         scripts/attention_block.py is also limited to columns 1-5, so it can include fewer
+                         cells near a paddle), also while the ball is hidden by the fog
            enemy_paddle  the opponent's paddle: its column (0), the paddle's row and its neighbours
          and, as a reference, the share of the 49 cells each target covers (what uniform attention would give).
          Only flights the agent returns are kept, so every step is a moment of a successful play.
@@ -26,6 +27,7 @@ of scripts/attention_block.py; each cell of the encoder's 7x7 map actually sees 
 """
 
 import argparse
+import itertools
 import json
 from pathlib import Path
 
@@ -49,12 +51,12 @@ def target_mask(target: str, ball_x: float, ball_y: float, enemy_y: float) -> np
     """bool (49,) cells of the target, or None if its position is unknown (NaN) at this step."""
     mask = np.zeros((GRID, GRID), bool)
     if target == "ball":
-        if not (ball_x == ball_x and ball_y == ball_y):
+        if np.isnan(ball_x) or np.isnan(ball_y):
             return None
         row, col = cell_row(ball_y), int(np.clip(ball_x // CELL, 0, GRID - 1))
         mask[max(0, row - 1):row + 2, max(0, col - 1):col + 2] = True
     else:
-        if enemy_y != enemy_y:
+        if np.isnan(enemy_y):
             return None
         row = cell_row(enemy_y)
         mask[max(0, row - 1):row + 2, 0] = True
@@ -67,14 +69,14 @@ def returned_flights(arrays: dict) -> list[int]:
     x, game = arrays["ball_x"], arrays["game"]
     entries = []
     for i in range(1, len(x)):
-        if not (x[i] == x[i] and x[i - 1] == x[i - 1]) or game[i] != game[i - 1]:
+        if np.isnan(x[i]) or np.isnan(x[i - 1]) or game[i] != game[i - 1]:
             continue
         if x[i - 1] < WINDOW_START <= x[i] < WINDOW_END and x[i] > x[i - 1]:
             end = min(len(x), i + RETURN_WITHIN)
             for j in range(i + 1, end - 1):
                 if game[j + 1] != game[i]:
                     break
-                if x[j] == x[j] and x[j + 1] == x[j + 1] and x[j + 1] < x[j] and x[j] >= WINDOW_START:
+                if not np.isnan(x[j]) and not np.isnan(x[j + 1]) and x[j + 1] < x[j] and x[j] >= WINDOW_START:
                     entries.append(i)
                     break
     return entries
@@ -136,7 +138,9 @@ def summary(rollouts: Path, out: Path):
 
 
 def strip(checkpoint: Path, out: Path, seed: int, after: int):
-    from pong_rl.analysis.player import Player  # imports torch and the environment; summary needs neither
+    from pong_rl.analysis.player import (
+        Player,  # imports torch and the environment; summary needs neither
+    )
     player = Player(checkpoint)
     player.reset(seed)
     frames, clean, attention, ball, entry = [], [], [], [], None
@@ -153,7 +157,7 @@ def strip(checkpoint: Path, out: Path, seed: int, after: int):
             entry = t
         if entry is not None:
             xs = x[entry:t + 1]
-            returned = any(b < a for a, b in zip(xs[:-1], xs[1:]) if a == a and b == b)
+            returned = any(b < a for a, b in itertools.pairwise(xs) if not np.isnan(a) and not np.isnan(b))
             if returned and t >= entry + STEPS_AFTER:
                 break
             if (returned and t < entry + STEPS_AFTER) or t >= entry + RETURN_WITHIN:

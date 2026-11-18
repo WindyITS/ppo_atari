@@ -14,7 +14,7 @@ For each model it reports
   - tracking: while the ball is hidden, how closely each paddle's height follows the ball's height
     (correlation, mean gap in pixels). The opponent's (enemy) paddle is visible to the agent on Fog, not on
     Fog+Mask.
-Each line of the output (default results/evaluations/fog_exposure.jsonl) holds one model's summary, its hidden
+Each line of the output (default results/analysis/fog_exposure.jsonl) holds one model's summary, its hidden
 runs and its per-step trace (positions in pixels of the 84x84 frame, null when not on screen; visible = the
 ball is on the agent's frame). The file is rewritten as a whole at the end of the run.
 
@@ -28,23 +28,23 @@ import concurrent.futures
 import json
 import multiprocessing
 import os
-from pathlib import Path
 import statistics
 import sys
 import time
+from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import gymnasium as gym  # noqa: E402
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import gymnasium as gym
+import numpy as np
+import torch
 
-from pong_rl.envs import make_env  # noqa: E402
-from pong_rl.evaluate import _checkpoint_config, view_name  # noqa: E402
-from pong_rl.models import RecurrentAgent, make_agent, zero_lstm_state  # noqa: E402
-from pong_rl.train import FRAME_STACK  # noqa: E402
-from pong_rl.wrappers import COURT_Y_MAX, COURT_Y_MIN, PONG_BG_VALUE  # noqa: E402
+from pong_rl.envs import make_env
+from pong_rl.evaluate import _checkpoint_config, view_name
+from pong_rl.models import RecurrentAgent, make_agent, zero_lstm_state
+from pong_rl.train import FRAME_STACK
+from pong_rl.wrappers import COURT_Y_MAX, COURT_Y_MIN, PONG_BG_VALUE
 
 THRESHOLD = 20
 BALL_COLUMNS = slice(12, 73)   # between the paddles (enemy x 8-10, its blur reaches 11; agent x 73-75)
@@ -189,8 +189,7 @@ def play(path: str, episodes: int, seed: int) -> dict:
 
 
 def discover(root: Path, archs, views) -> list[Path]:
-    return sorted(p for arch in archs for view in views for p in root.glob(f"scratch/{arch}/{view}/seed_*/final.pt")
-                  if not any(".aborted_" in part for part in p.parts))
+    return sorted(p for arch in archs for view in views for p in root.glob(f"scratch/{arch}/{view}/seed_*/final.pt"))
 
 
 def main():
@@ -201,7 +200,7 @@ def main():
     parser.add_argument("--episodes", type=int, default=30)
     parser.add_argument("--seed", type=int, default=10_000)
     parser.add_argument("--workers", type=int, default=4)
-    parser.add_argument("--output", type=Path, default=Path("results/evaluations/fog_exposure.jsonl"))
+    parser.add_argument("--output", type=Path, default=Path("results/analysis/fog_exposure.jsonl"))
     args = parser.parse_args()
     if args.episodes <= 0 or args.seed < 0 or args.workers <= 0:
         parser.error("--episodes and --workers must be positive, --seed nonnegative")

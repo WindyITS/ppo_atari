@@ -18,7 +18,7 @@ It also prints the few numbers that the text quotes but no table or figure shows
 ```
 results/
   evaluations/   frozen evaluations: 30 games per model and view
-  analysis/      probes and interventions on the trained models
+  analysis/      probes, interventions and other analyses of the trained models
   figures/       the paper's figures: <name>.pdf (included by LaTeX) and <name>.png (for viewing)
   tables/        the paper's tables: <name>.tex (LaTeX tabulars, \input by the paper)
 ```
@@ -32,7 +32,7 @@ the final checkpoint (`final.pt`) of one run, and the rows of every file name it
 - `scratch/<arch>/<view>/seed_<n>`: 15M steps on the view;
 - `finetune/<arch>/clean_10.0M_to_<view>/seed_<n>`: the curriculum, the clean model at 10M steps then 5M on the view;
 - `finetune/<arch>/clean_10.0M_to_fog_mask__ft15M/seed_<n>`: the control with 15M steps on Fog+Mask (CNN and LSTM,
-  Table `table_controls` only).
+  Table 6 only).
 
 Views: `clean`, `mask` (opponent's paddle hidden), `fog` (ball hidden in the agent's half), `fog_mask` (both).
 
@@ -65,7 +65,6 @@ after training); paths below are relative to `results/`.
 |---|---|---|
 | `evaluations/sweep_stochastic.jsonl` | one row per checkpoint and evaluation view: 30 games (game seeds 10000-10029, stochastic policy), per-game returns (`episodes`) and their summary. The 63 models on all four views (`--set final`; the paper reads each model on its training view), and the CNN and LSTM Fog+Mask checkpoints after 0-5M steps on Fog+Mask, scratch and curriculum (`--set milestones`, Table 6) | `evaluate_sweep.py` |
 | `evaluations/controls_stochastic.jsonl` | the same for the checkpoints of the 15M curriculum control, and the CNN and LSTM Fog+Mask scratch runs at 7.5M and 10M steps (`--set controls`, Table 6) | `evaluate_sweep.py --set controls` |
-| `evaluations/fog_exposure.jsonl` | CNN and LSTM scratch models on Fog and Fog+Mask, 30 games each: every stretch of consecutive steps in which the fog hides the ball (`games[].runs`) and a summary per model | `fog_exposure.py` |
 | `analysis/probes.jsonl` | one row per model: linear probes of the ball's height on its recorded 30 evaluation games, from its state (`probes.now.memory`; for the LSTM also `frame`, the encoder's features before the LSTM) and from its untrained twin (`probes.now.random`; the models with a twin: CNN and LSTM on Fog and Fog+Mask, and every attention model) | `probe_memory.py`, after `random_control.py` |
 | `analysis/interventions/<run>__final.json` | memory wipes: 600 replayed flights per model under each branch (`totals`) | `memory_interventions.py` |
 | `analysis/view_interventions.jsonl` | whole games (30) with the opponent's paddle mirrored or erased, or the ball erased, in every frame | `view_interventions.py` |
@@ -76,10 +75,12 @@ after training); paths below are relative to `results/`.
 | `analysis/attention_block_controls.jsonl` | Attn models on Fog+Mask, 200 replayed flights: attention to the ball blocked, a matched block elsewhere, the ball erased | `attention_block.py` |
 | `analysis/rally_regularity.json` | per recording: how regular the arrival height of the ball is | `rally_regularity.py` |
 | `analysis/learning_curves.json` | training return per 0.5M steps of every run, read from the training logs | `learning_curves.py` |
+| `analysis/fog_exposure.jsonl` | CNN and LSTM scratch models on Fog and Fog+Mask, 30 games each: every stretch of consecutive steps in which the fog hides the ball (`games[].runs`) and a summary per model | `fog_exposure.py` |
 
-### What differs from the raw outputs
+### What differs from a fresh run
 
-The files here are copies of the experiments' outputs, reduced to what the paper reads:
+The files here are copies of the experiments' outputs, reduced to what the paper reads. Every other field is
+as the current scripts write it:
 
 - Rows of checkpoints that the paper does not use were removed: every file holds the rows its script writes by
   default.
@@ -87,12 +88,22 @@ The files here are copies of the experiments' outputs, reduced to what the paper
   reads) is unchanged.
 - `analysis/enemy_shift.jsonl`: the per-flight log (field `event_list`) was removed; the rates per shift
   (`return_rate`) and the summary fields are unchanged.
-- `evaluations/fog_exposure.jsonl`: the per-step traces of ball and paddles (field `games[].trace`) were removed;
+- `analysis/fog_exposure.jsonl`: the per-step positions of ball and paddles (field `games[].steps`) were removed;
   the hidden stretches (`games[].runs`) and the summary are unchanged, and
   `scripts/paper_figures/numbers_fog_exposure.py` recomputes from them the number quoted in the paper (an incoming
   ball is hidden for a median of 14 steps, interquartile range 13-14).
+- A few fields that only earlier versions of the scripts wrote were removed; no figure, table or quoted number
+  reads them.
+- Checkpoint paths (`checkpoint`, `init_from.path`) are relative to the repository root (`checkpoints/...`), as
+  the code stores every path inside the working directory.
 
-A rerun of the experiment scripts writes these fields again.
+A rerun of the experiment scripts writes the removed per-flight and per-step fields again.
+
+### Platforms
+
+The shipped numbers were produced on a Linux machine. A rerun on another platform reproduces the evaluations and
+the interventions exactly (seeded games and actions); the linear probes can differ by floating-point noise
+(probe R^2 by up to about 0.002), so a two-decimal table cell can change in its last digit.
 
 ## Not in the repository
 

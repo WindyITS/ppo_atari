@@ -17,19 +17,17 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from style import *  # noqa: E402,F401,F403
+import ale_py
+import gymnasium as gym
+import numpy as np
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.legend_handler import HandlerPatch
+from matplotlib.patches import Rectangle
+from style import BALL, COURT, FOG_TINT, FULL_W, INK, INK_2, VIEW_NAME, VIEWS, plt, save
 
-import numpy as np  # noqa: E402
-from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
-from matplotlib.legend_handler import HandlerPatch  # noqa: E402
-from matplotlib.patches import Rectangle  # noqa: E402
-
-import ale_py  # noqa: E402
-import gymnasium as gym  # noqa: E402
-
-from pong_rl.analysis import scene  # noqa: E402
-from pong_rl.envs import make_env  # noqa: E402
-from pong_rl.wrappers import COURT_Y_MAX, COURT_Y_MIN  # noqa: E402
+from pong_rl.analysis import scene
+from pong_rl.envs import make_env
+from pong_rl.wrappers import COURT_Y_MAX, COURT_Y_MIN
 
 gym.register_envs(ale_py)
 
@@ -61,9 +59,9 @@ def record_flight(seed: int = SEED, max_steps: int = 4000):
             steps.append({"x": where["ball_x"], "y": where["ball_y"], "where": where,
                           "visible": {v: scene.locate(clean, seen[v])["visible"] for v in FLAGS},
                           "frames": {v: seen[v].copy() for v in FLAGS}})
-            target = where["ball_y"] if where["ball_y"] == where["ball_y"] else 46.0
+            target = where["ball_y"] if not np.isnan(where["ball_y"]) else 46.0
             agent = where["agent_y"]
-            action = 0 if agent != agent or abs(target - agent) < 1.5 else (2 if target < agent else 3)
+            action = 0 if np.isnan(agent) or abs(target - agent) < 1.5 else (2 if target < agent else 3)
             for v, env in envs.items():
                 obs, _, terminated, truncated, _ = env.step(action)
                 seen[v] = np.asarray(obs)[-1]
@@ -85,17 +83,17 @@ def complete_flight(steps):
     which returns it (the ball is within the paddle's rows and then moves left)."""
     xs = np.array([s["x"] for s in steps], float)
     n = len(xs)
-    if n < 4 or xs[-1] != xs[-1]:
+    if n < 4 or np.isnan(xs[-1]):
         return None
-    arrive = n - 2 if xs[n - 2] == xs[n - 2] else n - 3   # the ball touching a paddle can be missed for a step
+    arrive = n - 2 if not np.isnan(xs[n - 2]) else n - 3   # the ball touching a paddle can be missed for a step
     if not (xs[arrive] > 70 and xs[-1] < xs[arrive]):
         return None
     start = arrive
-    while start > 0 and xs[start - 1] == xs[start - 1] and xs[start - 1] < xs[start]:
+    while start > 0 and not np.isnan(xs[start - 1]) and xs[start - 1] < xs[start]:
         start -= 1
     before = xs[start - 1] if start > 0 else float("nan")
     hit, ret = steps[start]["where"], steps[arrive]["where"]
-    if not (xs[start] <= 13 and (before != before or before >= xs[start])
+    if not (xs[start] <= 13 and (np.isnan(before) or before >= xs[start])
             and hit["enemy_top"] - 2 <= steps[start]["y"] <= hit["enemy_bottom"] + 2
             and ret["agent_top"] - 2 <= steps[arrive]["y"] <= ret["agent_bottom"] + 2):
         return None
@@ -131,7 +129,7 @@ def main():
     # The flight from the opponent's hit (path[0], the moment every panel shows) to the agent's paddle.
     xs_all = np.array([s["x"] for s in flight], float)
     hit = int(np.nanargmax(xs_all))
-    path = [s for s in flight[:hit + 1] if s["x"] == s["x"]]
+    path = [s for s in flight[:hit + 1] if not np.isnan(s["x"])]
     xs = np.array([s["x"] for s in path])
     ys = np.array([s["y"] for s in path])
     n_hidden = {v: sum(not s["visible"][v] for s in path) for v in FLAGS}

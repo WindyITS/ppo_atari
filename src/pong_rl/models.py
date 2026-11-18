@@ -9,8 +9,8 @@ import math
 import gymnasium as gym
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 from torch.distributions.categorical import Categorical
 
 LSTM_HIDDEN_SIZE = 128

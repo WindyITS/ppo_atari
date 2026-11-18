@@ -1,4 +1,4 @@
-"""Paddle shift (Sec. 3.4, Table tools; Figure shortcut, Sec. 5.2): does the agent read the ball's height off
+"""Paddle shift (Sec. 3.4, Table 2; Figure 3, Sec. 5.2): does the agent read the ball's height off
 the opponent's paddle? The paddle the agent sees is moved by a few pixels during a flight.
 
     uv run python scripts/enemy_shift.py                             # the paper's models, see below
@@ -13,7 +13,7 @@ save in several branches, with the same action seed in all but control_b:
     control_b   d = 0 with another action seed (the sampling-noise floor)
 In every branch: whether the agent returns the ball (returned / missed / undecided, as in
 scripts/memory_interventions.py) and its paddle height when the ball reaches the paddle line. Per model:
-return_rate per branch (the hit rate of Figure shortcut), mean_shift_by_d (mean change of the paddle's height
+return_rate per branch (the hit rate of Figure 3), mean_shift_by_d (mean change of the paddle's height
 against shift_0, per d) and gain, the least-squares slope of that change on d (about 1 if the agent puts its
 paddle where the shifted cue says the ball is, about 0 if it ignores the cue). Masked views are refused (the
 cue is not shown). Default models: the scratch models of the three agents on Clean and Fog, and their
@@ -25,20 +25,20 @@ each finishes; models already in the file are skipped.
 import argparse
 import functools
 import os
-from pathlib import Path
 import sys
 import zlib
+from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import numpy as np
+import torch
 
-from pong_rl.analysis import scene  # noqa: E402
-from pong_rl.analysis.batch import run_all  # noqa: E402
-from pong_rl.analysis.player import Player  # noqa: E402
-from pong_rl.wrappers import COURT_Y_MAX, COURT_Y_MIN, PONG_BG_VALUE  # noqa: E402
+from pong_rl.analysis import scene
+from pong_rl.analysis.batch import run_all
+from pong_rl.analysis.player import Player
+from pong_rl.wrappers import COURT_Y_MAX, COURT_Y_MIN, PONG_BG_VALUE
 
 SHIFTS = (-8, -4, 0, 4, 8)  # pixels; + is down
 PADDLE_X = 70.0             # the ball has reached the agent's paddle line
@@ -93,21 +93,21 @@ def play_branch(player: Player, d: int) -> dict:
     """From the save: shift the enemy cue by d until the ball reaches the paddle line; play the point out."""
     previous_x, reached, paddle_y, ball_y = None, False, None, None
     transform = functools.partial(shift_enemy, d=d)
-    for k in range(MAX_STEPS):
+    for _ in range(MAX_STEPS):
         if player.done:
             return {"outcome": "undecided", "paddle_y": paddle_y, "ball_y": ball_y}
         where = player.scene_now()
         x = where["ball_x"]
-        if not reached and x == x and x >= PADDLE_X:
+        if not reached and not np.isnan(x) and x >= PADDLE_X:
             reached = True
-            paddle_y = where["agent_y"] if where["agent_y"] == where["agent_y"] else None
+            paddle_y = where["agent_y"] if not np.isnan(where["agent_y"]) else None
             ball_y = where["ball_y"]
-        if reached and x == x and previous_x is not None and x < previous_x and x < RETURN_X:
+        if reached and not np.isnan(x) and previous_x is not None and x < previous_x and x < RETURN_X:
             return {"outcome": "returned", "paddle_y": paddle_y, "ball_y": ball_y}
         step = player.step(transform=None if reached else transform)
         if step.reward != 0:
             return {"outcome": "returned" if step.reward > 0 else "missed", "paddle_y": paddle_y, "ball_y": ball_y}
-        previous_x = x if x == x else previous_x
+        previous_x = x if not np.isnan(x) else previous_x
     return {"outcome": "undecided", "paddle_y": paddle_y, "ball_y": ball_y}
 
 
@@ -125,9 +125,9 @@ def run(path: Path, episodes: int, seed: int, max_events: int) -> dict:
             while not player.done:
                 where = player.scene_now()
                 x = where["ball_x"]
-                if x != x or (previous_x is not None and x < previous_x):
+                if np.isnan(x) or (previous_x is not None and x < previous_x):
                     armed = True  # ball gone or heading to the enemy: the next flight our way may trigger
-                incoming = x == x and previous_x is not None and x > previous_x
+                incoming = not np.isnan(x) and previous_x is not None and x > previous_x
                 if armed and incoming and count < max_events:
                     armed, count = False, count + 1
                     saved = player.save()
@@ -140,7 +140,7 @@ def run(path: Path, episodes: int, seed: int, max_events: int) -> dict:
                     player.load(saved)  # back to the original game, unperturbed
                     events.append({"game": game, "t": player.t, "ball_x": x, "outcomes": outcomes})
                 player.step()
-                previous_x = x if x == x else previous_x
+                previous_x = x if not np.isnan(x) else previous_x
     finally:
         player.close()
     return summarize(path, player, events, episodes, seed, max_events)
@@ -173,13 +173,13 @@ def summarize(path, player, events, episodes, seed, max_events) -> dict:
 
 
 def default_checkpoints(root: Path) -> list[Path]:
-    """The models of Figure shortcut and of its numbers (see the module docstring)."""
+    """The models of Figure 3 and of its numbers (see the module docstring)."""
     found = []
     for arch in ("cnn", "lstm", "attn_lstm_wide"):
         found += root.glob(f"scratch/{arch}/clean/seed_*/final.pt")
         found += root.glob(f"scratch/{arch}/fog/seed_*/final.pt")
         found += root.glob(f"finetune/{arch}/clean_10.0M_to_fog/seed_*/final.pt")
-    return sorted(p for p in found if ".aborted_" not in str(p))
+    return sorted(found)
 
 
 def describe(row: dict) -> str:

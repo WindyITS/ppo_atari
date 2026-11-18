@@ -8,7 +8,14 @@ import gymnasium as gym
 import numpy as np
 import torch
 
-from pong_rl.models import AGENTS, Agent, AttentionLSTMAgent, LSTMAgent, make_agent, zero_lstm_state
+from pong_rl.models import (
+    AGENTS,
+    Agent,
+    AttentionLSTMAgent,
+    LSTMAgent,
+    make_agent,
+    zero_lstm_state,
+)
 from pong_rl.train import FRAME_STACK, LEARNING_RATE
 
 
@@ -161,7 +168,7 @@ class ArchitectureTableTests(unittest.TestCase):
     def test_every_architecture_has_a_frame_stack_and_a_learning_rate(self):
         self.assertEqual(list(AGENTS), ["cnn", "lstm", "attn_lstm_wide"])
         self.assertEqual(FRAME_STACK, {"cnn": 4, "lstm": 1, "attn_lstm_wide": 1})
-        self.assertEqual(LEARNING_RATE, {"cnn": 1e-3, "lstm": 1e-3, "attn_lstm_wide": 1e-3})
+        self.assertEqual(LEARNING_RATE, 1e-3)  # one learning rate for every agent
 
 
 class ExistingCheckpointCompatibilityTests(unittest.TestCase):

@@ -1,5 +1,5 @@
 """Linear probes: can the hidden ball's height be read from a model's internal state? (Sec. 3.4, "Reading the
-state"; Figure memory a, Table memory, Sec. 5.3).
+state"; Figure 4a, Table 7, Sec. 5.3).
 
     uv run python scripts/probe_memory.py                       # every recording in results/analysis/rollouts
     uv run python scripts/probe_memory.py --match fog_mask
@@ -22,8 +22,8 @@ finishes; recordings already in the output are skipped (pong_rl.analysis.batch).
 """
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 
@@ -76,7 +76,7 @@ def cross_validated(X, y, groups, rng):
 
 
 def summarize(y, p, tau):
-    out = {"r2": r2(y, p), "mae": float(np.abs(y - p).mean()), "n": int(len(y))}
+    out = {"r2": r2(y, p), "mae": float(np.abs(y - p).mean()), "n": len(y)}
     for lo, hi in BUCKETS:
         m = (tau >= lo) & (tau <= hi)
         if m.sum() > 20:

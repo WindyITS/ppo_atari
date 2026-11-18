@@ -49,7 +49,7 @@ def data_sizes() -> None:
 def fog_shortcut() -> None:
     """Section 5.2: the 18 models trained on Fog (3 agents x scratch / curriculum x 3 seeds)."""
     plain, edited = [], []
-    for (arch, kind, view, seed), rows in final_rows(ANALYSIS / "view_interventions.jsonl").items():
+    for (_, _, view, _), rows in final_rows(ANALYSIS / "view_interventions.jsonl").items():
         if view == "fog":
             for r in rows:
                 if r["transform"] == "none":
@@ -59,7 +59,7 @@ def fog_shortcut() -> None:
     print(f"[5.2] whole games, {len(plain)} Fog models: return {min(plain):+.1f} to {max(plain):+.1f} plain, "
           f"{min(edited):+.1f} to {max(edited):+.1f} with the opponent's paddle mirrored or erased")
     unshifted, worst = [], []
-    for (arch, kind, view, seed), rows in final_rows(ANALYSIS / "enemy_shift.jsonl").items():
+    for (_, _, view, _), rows in final_rows(ANALYSIS / "enemy_shift.jsonl").items():
         if view == "fog":
             rate = rows[0]["return_rate"]
             unshifted.append(rate["shift_0"])

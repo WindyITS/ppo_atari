@@ -1,4 +1,4 @@
-"""Whole games with an edited frame (Table interventions, Sec. 5.2 and 5.5): what does an agent win when the
+"""Whole games with an edited frame (Table 4, Sec. 5.2 and 5.5): what does an agent win when the
 opponent's paddle is mirrored or erased, or the ball erased, in every frame it sees?
 
     uv run python scripts/view_interventions.py                      # the paper's models and edits, see below
@@ -21,18 +21,18 @@ import concurrent.futures
 import json
 import multiprocessing
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import numpy as np
+import torch
 
-from pong_rl.analysis import scene  # noqa: E402
-from pong_rl.analysis.player import Player  # noqa: E402
+from pong_rl.analysis import scene
+from pong_rl.analysis.player import Player
 
 AGENTS = ("cnn", "lstm", "attn_lstm_wide")
 TRANSFORMS = {
@@ -71,7 +71,7 @@ def run(path: str, transform: str, episodes: int, seed: int) -> dict:
 def finals(root: Path, pattern: str) -> list[Path]:
     """final.pt of the finished runs matching a run-folder glob, agents of the paper only."""
     return sorted(p for p in root.glob(f"{pattern}/final.pt")
-                  if p.relative_to(root).parts[1] in AGENTS and ".aborted_" not in str(p))
+                  if p.relative_to(root).parts[1] in AGENTS)
 
 
 def default_jobs(root: Path) -> list[tuple[str, str]]:

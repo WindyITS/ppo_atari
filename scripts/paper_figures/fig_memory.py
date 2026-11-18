@@ -12,14 +12,23 @@ memory, and used.
     wiped (CNN: frame stack filled with the current frame) before the fog, at fog entry or 7 steps in. Line = mean
     over seeds that win their view; dots = seeds. Models that do not win their view
     (results/evaluations/sweep_stochastic.jsonl) are drawn lighter and are left out of the line.
-The same numbers, per seed, are in Table `table_memory` (table_memory.py).
+The same numbers, per seed, are in Table 7 (table_memory.py).
 """
 
 import numpy as np
-from matplotlib.lines import Line2D
-
-from style import *  # noqa: F401,F403
 from load import DEEP_BIN, WIPES, probes, returns, wipes
+from matplotlib.lines import Line2D
+from style import (
+    AGENT_COLOUR,
+    CURRICULUM_NAME,
+    FULL_W,
+    GRID,
+    INK,
+    NEUTRAL,
+    panel_tag,
+    plt,
+    save,
+)
 
 GROUPS = ("fog", "fog_mask")
 # (arch, kind) clusters, in order; the curriculum exists only for the attention agent in the paper.

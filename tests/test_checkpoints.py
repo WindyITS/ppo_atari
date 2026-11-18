@@ -1,12 +1,12 @@
 """Milestone checkpoints and final.pt of scratch runs and fine-tunes (--init-from)."""
 
 import json
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 import torch
 
-from pong_rl.train import Args, CHECKPOINT_STEPS, checkpoint_filename
+from pong_rl.train import CHECKPOINT_STEPS, Args, checkpoint_filename
 from tests.helpers import inside_temporary_directory, load, run_training
 
 
@@ -82,7 +82,7 @@ class CheckpointTests(unittest.TestCase):
                 self.assertEqual(start["condition"], "fog_1_mask_0")
                 self.assertEqual((start["start_step"], start["steps_since_start"]), (4, 0))
                 self.assertEqual(load(folder / "step_9.pt")["steps_since_start"], 6)
-                self.assertEqual(start["init_from"]["path"], str(parent_path.resolve()))
+                self.assertEqual(start["init_from"]["path"], str(parent_path))  # relative: no private folder
                 self.assertEqual(start["init_from"]["global_step"], 4)
                 self.assertEqual(start["init_from"]["condition_label"], "clean")
                 self.assertEqual(len(start["init_from"]["sha256"]), 64)

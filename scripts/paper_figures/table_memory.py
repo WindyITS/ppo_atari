@@ -1,5 +1,5 @@
 """Table `table_memory` (Table 7, appendix, tab:memory): probes and memory wipes per model, the numbers of
-Figure `memory` (fig_memory.py).
+Figure 4 (fig_memory.py).
 
     uv run python scripts/paper_figures/table_memory.py
 
@@ -13,7 +13,6 @@ Sources (final models trained on Fog and Fog+Mask, on their training view):
 """
 
 import numpy as np
-
 from load import DEEP_BIN, SEEDS, WIPES, probes, returns, wipes
 from style import AGENT_NAME, VIEW_NAME, write_table
 

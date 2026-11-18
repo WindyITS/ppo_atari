@@ -11,7 +11,6 @@ are the paddle edits on Fog+Mask.
 """
 
 import numpy as np
-
 from load import SEEDS, final_rows
 from style import AGENT_NAME, AGENTS, ANALYSIS, VIEW_NAME, write_table
 

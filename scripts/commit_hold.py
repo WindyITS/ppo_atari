@@ -1,4 +1,4 @@
-"""Ball erasure and paddle hold during one flight (Table fog_memory middle and bottom, Figure cnn_blind a,
+"""Ball erasure and paddle hold during one flight (Table 5 middle and bottom, Figure 6a,
 Sec. 5.3 and 5.5): does an agent need to see the incoming ball, or to move while it can see it?
 
     uv run python scripts/commit_hold.py                             # the paper's models, see below
@@ -29,20 +29,20 @@ the file are skipped.
 import argparse
 import functools
 import os
-from pathlib import Path
 import sys
 import zlib
+from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import numpy as np
+import torch
 
-from pong_rl.analysis import scene  # noqa: E402
-from pong_rl.analysis.batch import run_all  # noqa: E402
-from pong_rl.analysis.player import Player  # noqa: E402
-from pong_rl.analysis.rollouts import WINDOW_START  # noqa: E402
+from pong_rl.analysis import scene
+from pong_rl.analysis.batch import run_all
+from pong_rl.analysis.player import Player
+from pong_rl.analysis.rollouts import WINDOW_START
 
 PADDLE_X, RETURN_X, MAX_STEPS = 70.0, 40.0, 150  # paddle line, return line, longest branch (as in enemy_shift.py)
 NOOP = 0   # the action that leaves the paddle where it is
@@ -61,21 +61,21 @@ def play_branch(player: Player, branch: str) -> dict:
             return {"outcome": "undecided", "gap": gap, "held_steps": held}
         where = player.scene_now()
         x = where["ball_x"]
-        if entered is None and x == x and x >= WINDOW_START:
+        if entered is None and not np.isnan(x) and x >= WINDOW_START:
             entered = k
         if holding and entered is not None and k >= entered + extra:
             holding = False
-        if not reached and x == x and x >= PADDLE_X:
+        if not reached and not np.isnan(x) and x >= PADDLE_X:
             reached = True
-            if where["agent_y"] == where["agent_y"]:
+            if not np.isnan(where["agent_y"]):
                 gap = float(abs(where["agent_y"] - where["ball_y"]))
-        if reached and x == x and previous_x is not None and x < previous_x and x < RETURN_X:
+        if reached and not np.isnan(x) and previous_x is not None and x < previous_x and x < RETURN_X:
             return {"outcome": "returned", "gap": gap, "held_steps": held}
         step = player.step(action=NOOP if holding else None, transform=transform)
         held += int(holding)
         if step.reward != 0:
             return {"outcome": "returned" if step.reward > 0 else "missed", "gap": gap, "held_steps": held}
-        previous_x = x if x == x else previous_x
+        previous_x = x if not np.isnan(x) else previous_x
     return {"outcome": "undecided", "gap": gap, "held_steps": held}
 
 
@@ -90,9 +90,9 @@ def run(path: Path, episodes: int, seed: int, max_events: int) -> dict:
             while not player.done:
                 where = player.scene_now()
                 x = where["ball_x"]
-                if x != x or (previous_x is not None and x < previous_x):
+                if np.isnan(x) or (previous_x is not None and x < previous_x):
                     armed = True  # ball gone or heading to the enemy: the next flight our way may trigger
-                incoming = x == x and previous_x is not None and x > previous_x and x < WINDOW_START
+                incoming = not np.isnan(x) and previous_x is not None and x > previous_x and x < WINDOW_START
                 if armed and incoming and count < max_events:
                     armed, count = False, count + 1
                     saved = player.save()
@@ -104,7 +104,7 @@ def run(path: Path, episodes: int, seed: int, max_events: int) -> dict:
                     player.load(saved)  # back to the original game, unperturbed
                     events.append({"game": game, "t": player.t, "ball_x": x, "outcomes": outcomes})
                 player.step()
-                previous_x = x if x == x else previous_x
+                previous_x = x if not np.isnan(x) else previous_x
     finally:
         player.close()
     return summarize(path, player, events, episodes, seed, max_events)
@@ -144,7 +144,7 @@ def default_checkpoints(root: Path) -> list[Path]:
             found += root.glob(f"scratch/{arch}/{view}/seed_*/final.pt")
     for view in ("fog", "fog_mask"):
         found += root.glob(f"finetune/attn_lstm_wide/clean_10.0M_to_{view}/seed_*/final.pt")
-    return sorted(p for p in found if ".aborted_" not in str(p))
+    return sorted(found)
 
 
 def describe(row: dict) -> str:

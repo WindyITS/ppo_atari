@@ -1,5 +1,5 @@
 """Training curves: the mean return of the games played during training, per 0.5M agent steps, for every model
-(Figure learning in the appendix; the steps after which the training return on Fog+Mask turns positive,
+(Figure 7 in the appendix; the steps after which the training return on Fog+Mask turns positive,
 quoted in Sec. 5.5).
 
     uv run python scripts/learning_curves.py

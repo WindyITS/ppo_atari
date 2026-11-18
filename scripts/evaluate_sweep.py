@@ -1,8 +1,8 @@
 """Frozen evaluation of the paper's models: each checkpoint plays 30 games, spread over CPU worker processes.
 
-    uv run python scripts/evaluate_sweep.py                    # Table returns: every final model on every view
-    uv run python scripts/evaluate_sweep.py --set milestones   # Table controls: scratch and 5M curriculum
-    uv run python scripts/evaluate_sweep.py --set controls     # Table controls: the 15M curriculum
+    uv run python scripts/evaluate_sweep.py                    # Table 3: every final model on every view
+    uv run python scripts/evaluate_sweep.py --set milestones   # Table 6: scratch and 5M curriculum
+    uv run python scripts/evaluate_sweep.py --set controls     # Table 6: the 15M curriculum
     uv run python scripts/evaluate_sweep.py --dry-run          # list the jobs without playing
 
 Each (checkpoint, view) job plays --episodes games with env and action seeds --seed, --seed + 1, ... and the
@@ -14,7 +14,7 @@ Three sets of checkpoints (under --root, default checkpoints/):
                 returns; the return of each model quoted throughout).
     milestones  CNN and LSTM on Fog+Mask, own view, after k = 0..5 M steps on Fog+Mask: scratch step_0k.0M.pt
                 and curriculum step_1k.0M.pt (a curriculum run's step_10.0M.pt holds the clean model it starts
-                from) -> appended to results/evaluations/sweep_stochastic.jsonl (Table controls).
+                from) -> appended to results/evaluations/sweep_stochastic.jsonl (Table 6).
     controls    CNN and LSTM on Fog+Mask, own view: the curriculum with the full 15M-step budget (run folders
                 finetune/<arch>/clean_10.0M_to_fog_mask__ft15M/, trained by run_all.sh) at its milestones, and
                 the scratch runs at 7.5M and 10M steps -> results/evaluations/controls_stochastic.jsonl (Table
@@ -39,7 +39,7 @@ import signal
 import sys
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROLES = ("scratch", "finetune")  # scratch run, curriculum run
@@ -76,9 +76,9 @@ SETS = {
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import torch  # noqa: E402
+import torch
 
-from pong_rl.evaluate import VIEWS, evaluate_checkpoint, software_versions, view_name  # noqa: E402
+from pong_rl.evaluate import VIEWS, evaluate_checkpoint, software_versions, view_name
 
 
 def sha256(path: Path) -> str:
@@ -104,7 +104,6 @@ def discover(root: Path, archs, roles, scratch_files=("final.pt",), finetune_fil
             found += [("finetune", p) for p in root.glob(f"finetune/{arch}/clean_{label}_to_*/seed_*/{name}")]
     return sorted({(role, p) for role, p in found
                    if (p.parent / "final.pt").is_file()  # only runs that finished
-                   and not any(".aborted_" in part for part in p.parts)  # set aside by hand: never evaluated
                    and (role != "finetune" or tag_of(p) == finetune_tag)
                    and (train_views is None or train_view_from_path(role, p) in train_views)})
 
@@ -306,13 +305,13 @@ def run_all(todo, protocol, hashes, workers, stream) -> int:
             print(f"{label}: FAILED {error}", file=sys.stderr, flush=True)
             return
         # The runner's fields come last so the checkpoint's own metadata can never overwrite them;
-        # the checkpoint's saved "run" (None for older checkpoints) is kept as checkpoint_run.
+        # the checkpoint's own saved "run" is kept as checkpoint_run.
         row = {**{k: v for k, v in result.items() if k not in ("run", "eval_view", "train_view")},
                "checkpoint_run": result.get("run"),
                "role": job["role"], "run": job["run"], "checkpoint_file": job["checkpoint_file"],
                "eval_view": job["eval_view"], "train_view": train_view,
                "protocol": protocol, "software_versions": versions,
-               "evaluated_at": datetime.now(timezone.utc).isoformat(), "seconds": round(seconds, 1)}
+               "evaluated_at": datetime.now(UTC).isoformat(), "seconds": round(seconds, 1)}
         stream.write(json.dumps(row, allow_nan=False) + "\n")
         stream.flush()
         os.fsync(stream.fileno())

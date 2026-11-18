@@ -1,3 +1,5 @@
+"""scripts/evaluate_sweep.py: checkpoint discovery and checks, job planning, resume and failure handling."""
+
 import contextlib
 import hashlib
 import importlib.util
@@ -5,10 +7,10 @@ import io
 import json
 import subprocess
 import sys
-from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import gymnasium as gym
@@ -48,10 +50,9 @@ def make_tree(root):
             for view in ("mask", "fog", "fog_mask"):
                 save(root, f"finetune/{arch}/clean_10.0M_to_{view}/seed_{seed}/final.pt", arch, view,
                      kind="finetune", init_from=record, tag=f"{seed}")
-    # Must be ignored: an aborted run, an architecture that is not one of the paper's agents, a parent whose
-    # run did not finish, a fine-tune from another parent checkpoint.
-    save(root, "scratch/cnn/fog/seed_1.aborted_20261105_101010/final.pt", "cnn", "fog")
-    save(root, "scratch/attn_lstm/clean/seed_1/final.pt", "attn_lstm", "clean")
+    # Must be ignored: an architecture that is not one of the paper's agents, a parent whose run did not
+    # finish, a fine-tune from another parent checkpoint.
+    save(root, "scratch/mlp/clean/seed_1/final.pt", "mlp", "clean")
     save(root, "scratch/lstm/clean/seed_3/step_10.0M.pt", "lstm", "clean")
     save(root, "finetune/cnn/clean_05.0M_to_fog/seed_1/final.pt", "cnn", "fog", kind="finetune")
 
@@ -61,7 +62,7 @@ def fake_evaluate(path, *, episodes, seed, device, view, quiet):
     path = Path(path)
     args = torch.load(path, weights_only=True)["args"]
     assert quiet and device == "cpu" and view in FLAGS
-    return {"checkpoint": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    return {"checkpoint": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "run": "saved/run/name", "kind": "scratch", "use_fog": FLAGS[view][0], "mask_enemy": FLAGS[view][1],
             "eval_view": view, "train_view": sweep.view_name(args["use_fog"], args["mask_enemy"]),
             "summary": {"mean_return": 1.0, "completed_win_rate": 0.5}, "episodes": []}
@@ -87,7 +88,7 @@ class SweepTests(unittest.TestCase):
             found = sweep.discover(Path(root), ["cnn", "lstm", "attn_lstm_wide"], sweep.ROLES)
             roles = [role for role, _ in found]
             self.assertEqual((roles.count("scratch"), roles.count("finetune")), (16, 12))
-            self.assertFalse(any(".aborted_" in str(p) or "attn_lstm" in str(p) or "seed_3" in str(p)
+            self.assertFalse(any("mlp" in str(p) or "seed_3" in str(p)
                                  or "05.0M" in str(p) for _, p in found))
 
     def test_milestones_pair_scratch_k_with_curriculum_10_plus_k_on_fog_mask(self):
@@ -235,7 +236,7 @@ class SweepTests(unittest.TestCase):
             # A real subprocess, as in practice: spawn workers must be able to import the script.
             done = subprocess.run([sys.executable, str(SCRIPT), "--root", root, "--workers", "2", "--episodes", "1",
                                    "--output", str(output), "--views", "own", "clean"],
-                                  capture_output=True, text=True, timeout=300)
+                                  capture_output=True, text=True, timeout=300, check=False)
             self.assertEqual(done.returncode, 0, done.stderr)
             rows = sorted((json.loads(line) for line in output.read_text().splitlines()),
                           key=lambda r: r["eval_view"])

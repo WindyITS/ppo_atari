@@ -13,8 +13,18 @@ and the y axis.
 import json
 
 from matplotlib.lines import Line2D
-
-from style import *  # noqa: F403
+from style import (
+    AGENT_COLOUR,
+    AGENTS,
+    ANALYSIS,
+    FULL_W,
+    INK,
+    INK_2,
+    NEUTRAL,
+    panel_tag,
+    plt,
+    save,
+)
 
 MIN_BIN_EPISODES = 20  # the last bin of a run holds the few games logged after 15M (or 5M) steps: dropped
 SCRATCH_M, CURRIC_M = 15.0, 5.0

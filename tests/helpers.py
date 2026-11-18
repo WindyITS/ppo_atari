@@ -3,14 +3,14 @@
 import contextlib
 import io
 import os
-from pathlib import Path
 import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import gymnasium as gym
 import numpy as np
 import torch
-import torch._dynamo  # noqa: F401  (Adam.load_state_dict imports it lazily; the tests mock torch.backends)
+import torch._dynamo  # imported here because Adam.load_state_dict imports it lazily and the tests mock torch.backends
 
 from pong_rl.train import main
 

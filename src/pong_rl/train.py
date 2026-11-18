@@ -27,26 +27,25 @@ import ale_py
 import gymnasium as gym
 import numpy as np
 import torch
-import torch.optim as optim
+from torch import optim
 
 from pong_rl.envs import make_env
 from pong_rl.models import make_agent
-from pong_rl.rollouts import RolloutCollector
 from pong_rl.ppo import update_policy
+from pong_rl.rollouts import RolloutCollector
 
 gym.register_envs(ale_py)
 
 # Frames per observation: the CNN sees motion through stacking, the recurrent agents through memory
 FRAME_STACK = {"cnn": 4, "lstm": 1, "attn_lstm_wide": 1}
-# Default initial Adam learning rate per architecture (annealed over the run; --learning-rate overrides it).
-# Every agent uses the same 1e-3.
-LEARNING_RATE = {"cnn": 1e-3, "lstm": 1e-3, "attn_lstm_wide": 1e-3}
+# Initial Adam learning rate of every agent (annealed over the run; --learning-rate overrides it).
+LEARNING_RATE = 1e-3
 # Milestones in aggregate environment steps. A from-scratch run saves its untrained weights at 0;
 # a fine-tuning run saves its starting (parent) weights and then every later milestone.
 CHECKPOINT_STEPS = (0, 1_000_000, 2_000_000, 3_000_000, 4_000_000, 5_000_000, 7_500_000, 10_000_000,
                     11_000_000, 12_000_000, 13_000_000, 14_000_000, 15_000_000)
-# Extra milestones for runs that go past 15M steps (e.g. a fine-tune with a 15M budget ends at 25M).
-LONG_RUN_CHECKPOINT_STEPS = (17_500_000, 20_000_000, 22_500_000, 25_000_000, 30_000_000)
+# Extra milestones for runs that go past 15M steps (the curriculum control with a 15M budget ends at 25M).
+LONG_RUN_CHECKPOINT_STEPS = (17_500_000, 20_000_000, 22_500_000, 25_000_000)
 CONDITION_LABELS = {(False, False): "clean", (False, True): "mask", (True, False): "fog", (True, True): "fog_mask"}
 
 
@@ -71,6 +70,15 @@ def checkpoint_filename(step: int) -> str:
     return f"step_{step_label(step)}.pt"
 
 
+def portable_path(path: str | Path) -> str:
+    """A path as stored in checkpoints and result files: relative to the working directory (the repository
+    root, e.g. checkpoints/...) when it lies inside it, else as given; so stored paths name no private folder."""
+    try:
+        return str(Path(path).resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(path)
+
+
 @dataclass
 class Args:
     seed: int = 1
@@ -87,7 +95,7 @@ class Args:
     use_fog: bool = False
     mask_enemy: bool = False
     total_timesteps: int = 15_000_000
-    learning_rate: float | None = None  # None: LEARNING_RATE[arch]
+    learning_rate: float = LEARNING_RATE
     num_envs: int = 16
     num_steps: int = 256  # steps each game plays per batch, then the PPO update
     anneal_lr: bool = True
@@ -102,10 +110,6 @@ class Args:
     vf_coef: float = 0.5
     max_grad_norm: float = 0.5
     replay_checkpoint_threshold: int = 2048  # see --replay-checkpoint-threshold
-
-    def __post_init__(self):
-        if self.learning_rate is None:
-            self.learning_rate = LEARNING_RATE[self.arch]
 
 
 def parse_args() -> Args:
@@ -133,9 +137,8 @@ def parse_args() -> Args:
                              "and on the same learning-rate schedule; all other settings are read from the "
                              "checkpoint. Restores the Adam state when the checkpoint holds it, else starts a fresh "
                              "Adam (recorded).")
-    parser.add_argument("--learning-rate", type=float, default=None,
-                        help="initial Adam learning rate, annealed over the run; default depends on --arch: "
-                             + ", ".join(f"{arch} {lr:g}" for arch, lr in LEARNING_RATE.items()))
+    parser.add_argument("--learning-rate", type=float, default=LEARNING_RATE,
+                        help=f"initial Adam learning rate, annealed over the run (default {LEARNING_RATE:g})")
     parser.add_argument("--ent-coef", type=float, default=0.02, help="PPO entropy bonus coefficient")
     parser.add_argument("--num-steps", type=int, default=Args.num_steps,
                         help="steps each game plays per batch before the PPO update")
@@ -155,7 +158,7 @@ def parse_args() -> Args:
         if getattr(parsed, name) <= 0:
             parser.error(f"--{name.replace('_', '-')} must be positive")
 
-    if parsed.learning_rate is not None and (not np.isfinite(parsed.learning_rate) or parsed.learning_rate <= 0):
+    if not np.isfinite(parsed.learning_rate) or parsed.learning_rate <= 0:
         parser.error("--learning-rate must be finite and positive")
     if not np.isfinite(parsed.ent_coef) or parsed.ent_coef < 0:
         parser.error("--ent-coef must be finite and nonnegative")
@@ -166,6 +169,13 @@ def parse_args() -> Args:
         parser.error("--replay-checkpoint-threshold must be nonnegative")
     if parsed.run_tag is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+", parsed.run_tag):
         parser.error("--run-tag may only contain letters, digits, '.', '-' and '_'")
+    if parsed.init_from is not None:
+        if not Path(parsed.init_from).is_file():
+            parser.error(f"--init-from: {parsed.init_from} is not a file")
+        parent_arch = saved_arch(torch.load(parsed.init_from, map_location="cpu", weights_only=True))
+        if parent_arch != parsed.arch:
+            parser.error(f"--init-from {parsed.init_from} holds a {parent_arch} model, not {parsed.arch}: "
+                         f"pass --arch {parent_arch}")
 
     return Args(
         seed=parsed.seed,
@@ -211,18 +221,23 @@ def load_resume(path: str, args: Args) -> dict:
     return checkpoint
 
 
+def saved_arch(checkpoint: dict) -> str:
+    """The architecture a loaded checkpoint holds."""
+    return checkpoint.get("arch", checkpoint["args"].get("arch", "cnn"))
+
+
 def load_parent(path: str, arch: str) -> tuple[dict, dict]:
     """Load a checkpoint to fine-tune from: (weights, metadata recorded in every child checkpoint)."""
     data = Path(path).read_bytes()
     checkpoint = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
     parent_args = checkpoint["args"]
-    parent_arch = checkpoint.get("arch", parent_args.get("arch", "cnn"))
+    parent_arch = saved_arch(checkpoint)
     if parent_arch != arch:
         raise ValueError(f"--arch {arch} does not match the parent checkpoint's architecture ({parent_arch})")
     if checkpoint.get("global_step") is None:
         raise ValueError("parent checkpoint does not record its global_step")
     metadata = {
-        "path": str(Path(path).resolve()),
+        "path": portable_path(path),
         "sha256": hashlib.sha256(data).hexdigest(),
         "run": checkpoint.get("run"),
         "condition": condition_id(parent_args["use_fog"], parent_args["mask_enemy"]),

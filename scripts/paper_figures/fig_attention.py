@@ -10,19 +10,30 @@ until it disappears.
 (b) Ball head's attention on the ball's 3x3 cells, aligned on fog entry, one line per Fog+Mask winner (mean
     return > 0 in results/evaluations/sweep_stochastic.jsonl); head chosen on even flights, curve from odd
     flights (results/analysis/attention_maps_attn_lstm_wide.json).
-The attention-block experiment is in Table `table_attention` (table_attention.py).
+The attention-block experiment is in Table 8 (table_attention.py).
 """
 
 from pathlib import Path
 
 import numpy as np
+from load import ATTN as ARCH
+from load import BEFORE, attention_rows, head_curve, model_of, returns
 from matplotlib.colors import to_rgb
 from matplotlib.gridspec import GridSpec
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, Rectangle
-
-from style import *  # noqa: F403
-from load import ATTN as ARCH, BEFORE, attention_rows, head_curve, model_of, returns
+from style import (
+    AGENT_COLOUR,
+    ANALYSIS,
+    FOG_TINT,
+    FULL_W,
+    INK,
+    INK_2,
+    NEUTRAL,
+    panel_tag,
+    plt,
+    save,
+)
 
 ATTN = AGENT_COLOUR[ARCH]
 STRIP_STEPS = (-9, -6, -3, 0, 3, 6)
@@ -60,7 +71,7 @@ def strip_panel(fig, gs, att):
         overlay[..., 3] = np.clip(weights / W_FULL, 0, 1) * 0.9
         ax.imshow(overlay, extent=(-0.5, 83.5, 83.5, -0.5), interpolation="nearest")
         x, y = strip["ball"][i]
-        if x == x and x >= FOG_X:  # hidden by the fog: mark where the ball really is
+        if not np.isnan(x) and x >= FOG_X:  # hidden by the fog: mark where the ball really is
             ax.add_patch(Circle((x, y), 3.2, fill=False, edgecolor="white", lw=0.8))
         ax.set_xticks([])
         ax.set_yticks([])

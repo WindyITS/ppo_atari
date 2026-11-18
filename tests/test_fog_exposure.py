@@ -1,11 +1,13 @@
+"""scripts/fog_exposure.py: object positions, hidden stretches of the ball and real games on the Fog view."""
+
 import importlib.util
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 import gymnasium as gym
 import numpy as np
@@ -66,7 +68,8 @@ class FogExposureTests(unittest.TestCase):
                                  "seed": 1}}, path)
             output = Path(root, "out.jsonl")
             done = subprocess.run([sys.executable, str(SCRIPT), "--root", root, "--episodes", "1", "--workers", "1",
-                                   "--output", str(output)], capture_output=True, text=True, timeout=300)
+                                   "--output", str(output)], capture_output=True, text=True, timeout=300,
+                                  check=False)
             self.assertEqual(done.returncode, 0, done.stderr)
             row = json.loads(output.read_text())
             game = row["games"][0]

@@ -1,4 +1,4 @@
-"""Untrained twins for the probes (Sec. 3.4, "Reading the state"; Figure memory a, Table memory).
+"""Untrained twins for the probes (Sec. 3.4, "Reading the state"; Figure 4a, Table 7).
 
     uv run python scripts/random_control.py                   # every recording without a twin yet
 
@@ -17,21 +17,21 @@ results/analysis/rollouts/random_control.jsonl, next to the recordings and like 
 import argparse
 import functools
 import os
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import gymnasium as gym  # noqa: E402
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import gymnasium as gym
+import numpy as np
+import torch
 
-from pong_rl.analysis.batch import run_all  # noqa: E402
-from pong_rl.analysis.player import Player  # noqa: E402
-from pong_rl.analysis.rollouts import load  # noqa: E402
-from pong_rl.models import make_agent, zero_lstm_state  # noqa: E402
+from pong_rl.analysis.batch import run_all
+from pong_rl.analysis.player import Player
+from pong_rl.analysis.rollouts import load
+from pong_rl.models import make_agent, zero_lstm_state
 
 
 def random_twin(checkpoint: str, folder: str, seed: int) -> str:

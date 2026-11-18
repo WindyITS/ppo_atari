@@ -1,7 +1,7 @@
 """Fixed-length on-policy rollouts: every game plays num_steps steps, then the PPO update."""
 
-from dataclasses import dataclass
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import numpy as np
 import torch

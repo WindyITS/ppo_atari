@@ -24,13 +24,21 @@
 # readable milestone with pong-rl --resume (same folder, same learning-rate schedule). Training refuses to
 # start in a folder that already holds final.pt, so a finished run is never overwritten.
 
+if [[ -z "${BASH_VERSINFO:-}" || "${BASH_VERSINFO[0]}" -lt 4 ||
+      ( "${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VERSINFO[1]}" -lt 3 ) ]]; then
+  echo "run_all.sh needs bash >= 4.3, this is ${BASH_VERSION:-not bash} (on macOS: brew install bash," \
+       "then run it with that bash, e.g. /opt/homebrew/bin/bash run_all.sh)" >&2
+  exit 2
+fi
+
 set -euo pipefail
 
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
-# Less GPU memory for the recurrent agents, same results: an allocator that does not fragment, and every
-# PPO replay chunk recomputed in the backward pass (--replay-checkpoint-threshold 0; recomputation is exact).
-export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-REPLAY_THRESHOLD=0
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True  # a GPU memory allocator that fragments less
+# --replay-checkpoint-threshold, as in the paper's runs: the attention agent recomputes the activations of its
+# PPO replay in the backward pass (0) to fit in GPU memory; the CNN and LSTM keep them up to 2048 padded steps
+# (the default). It changes memory use and speed only, not the result (the CNN has no replay: no effect).
+declare -A REPLAY_THRESHOLD=([cnn]=2048 [lstm]=2048 [attn_lstm_wide]=0)
 
 read -r -a ARCHS <<< "${ARCHS:-cnn lstm attn_lstm_wide}"
 read -r -a SEEDS <<< "${SEEDS:-1 2 3}"
@@ -41,6 +49,12 @@ PARENT="step_10.0M.pt"  # the clean scratch milestone every curriculum and contr
 
 declare -A VIEW_FLAGS=([clean]="" [mask]="--mask-enemy" [fog]="--use-fog" [fog_mask]="--use-fog --mask-enemy")
 
+for arch in "${ARCHS[@]}"; do
+  if [[ -z "${REPLAY_THRESHOLD[${arch}]+set}" ]]; then
+    echo "Unknown agent '${arch}' (use cnn, lstm and/or attn_lstm_wide)" >&2
+    exit 2
+  fi
+done
 for stage in "${STAGES[@]}"; do
   if [[ "${stage}" != scratch && "${stage}" != curriculum && "${stage}" != controls ]]; then
     echo "Unknown stage '${stage}' (use scratch, curriculum and/or controls)" >&2
@@ -111,7 +125,7 @@ for stage in "${STAGES[@]}"; do
   echo "--- stage ${stage} ---"
   for seed in "${SEEDS[@]}"; do
     for arch in "${ARCHS[@]}"; do
-      common=(--arch "${arch}" --seed "${seed}" --replay-checkpoint-threshold "${REPLAY_THRESHOLD}")
+      common=(--arch "${arch}" --seed "${seed}" --replay-checkpoint-threshold "${REPLAY_THRESHOLD[${arch}]}")
       parent="checkpoints/scratch/${arch}/clean/seed_${seed}/${PARENT}"
       case "${stage}" in
         scratch)
@@ -146,4 +160,8 @@ if (( failed > 0 )); then
   echo "${failed} runs failed or could not start; see logs/<run>/train.log" >&2
   exit 1
 fi
-echo "All runs finished; checkpoints are in ./checkpoints/"
+if [[ "${DRY_RUN}" == 1 ]]; then
+  echo "Dry run: nothing was started"
+else
+  echo "All runs finished; checkpoints are in ./checkpoints/"
+fi

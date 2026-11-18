@@ -16,8 +16,19 @@ Fog+Mask without tracking the ball.
 import json
 
 from matplotlib.lines import Line2D
-
-from style import *  # noqa: F403
+from style import (
+    AGENT_COLOUR,
+    AGENTS,
+    ANALYSIS,
+    COL_W,
+    EVALUATIONS,
+    GRID,
+    INK_2,
+    panel_tag,
+    plt,
+    read_jsonl,
+    save,
+)
 
 ROWS = (  # (agent, view, label); top to bottom
     ("cnn", "fog_mask", "CNN, Fog+Mask"),

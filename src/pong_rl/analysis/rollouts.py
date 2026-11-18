@@ -5,8 +5,8 @@ agent's half (WINDOW_START <= x < WINDOW_END, exactly where the fog lies). Defin
 than by visibility gives the same window on every view, so models trained on different views compare directly.
 """
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -39,16 +39,16 @@ def incoming_passes(arrays: dict, min_steps: int = 3) -> list[Pass]:
     n = len(x)
     i = 1
     while i < n:
-        inside = x[i] == x[i] and WINDOW_START <= x[i] < WINDOW_END   # x == x: not NaN (ball located)
-        moving_in = x[i - 1] == x[i - 1] and x[i] > x[i - 1] and game[i] == game[i - 1]
+        inside = not np.isnan(x[i]) and WINDOW_START <= x[i] < WINDOW_END   # x is NaN where the ball was not located
+        moving_in = not np.isnan(x[i - 1]) and x[i] > x[i - 1] and game[i] == game[i - 1]
         if inside and moving_in and not (WINDOW_START <= x[i - 1] < WINDOW_END):
             j = i
-            while (j + 1 < n and game[j + 1] == game[i] and x[j + 1] == x[j + 1]
+            while (j + 1 < n and game[j + 1] == game[i] and not np.isnan(x[j + 1])
                    and WINDOW_START <= x[j + 1] < WINDOW_END and x[j + 1] >= x[j]):
                 j += 1
             rows = np.arange(i, j + 1)
             if len(rows) >= min_steps:
-                vy = y[i] - y[i - 1] if y[i - 1] == y[i - 1] else np.nan
+                vy = y[i] - y[i - 1] if not np.isnan(y[i - 1]) else np.nan
                 passes.append(Pass(int(game[i]), rows, float(vy), ~arrays["visible"][rows]))
             i = j + 1
         else:

@@ -1,4 +1,4 @@
-"""Rally regularity (Figure cnn_blind b, Sec. 5.5): how often does the ball arrive at the same height?
+"""Rally regularity (Figure 6b, Sec. 5.5): how often does the ball arrive at the same height?
 
     uv run python scripts/rally_regularity.py                # reads results/analysis/rollouts/
 
@@ -37,7 +37,7 @@ def summarize(path: Path) -> dict | None:
         return None
     ball, paddle = np.array(ball), np.array(paddle)
     return {"recording": path.name, "run": meta["run"], "arch": meta.get("arch"), "kind": meta["kind"],
-            "view": meta["view"], "passes": int(len(ball)), "ball_sd": float(ball.std()),
+            "view": meta["view"], "passes": len(ball), "ball_sd": float(ball.std()),
             "paddle_sd": float(paddle.std()), "near_median": float(np.mean(np.abs(ball - np.median(ball)) < NEAR)),
             "paddle_ball_corr": float(np.corrcoef(paddle, ball)[0, 1])}
 

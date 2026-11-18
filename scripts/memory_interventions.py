@@ -1,4 +1,4 @@
-"""Memory wipe (Sec. 3.4, Table tools; Figure memory b, Table fog_memory top, Table memory, Sec. 5.3): does an
+"""Memory wipe (Sec. 3.4, Table 2; Figure 4b, Table 5 top, Table 7, Sec. 5.3): does an
 agent stop returning the ball when what it remembers is erased during a flight?
 
     uv run python scripts/memory_interventions.py                    # the paper's models, see below
@@ -31,18 +31,18 @@ import concurrent.futures
 import json
 import multiprocessing
 import os
-from pathlib import Path
 import sys
 import time
 import zlib
+from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import numpy as np
+import torch
 
-from pong_rl.analysis.player import Player, stack_wipe  # noqa: E402
+from pong_rl.analysis.player import Player, stack_wipe
 
 TRIGGER_X = 30.0   # an incoming ball reaching this column starts a flight (still in the opponent's half)
 ENTRY_X = 42.0     # the midline, where the fog starts
@@ -65,16 +65,16 @@ def play_branch(player: Player, branch: str) -> dict:
             return {"outcome": "undecided", "steps": k, "gap": gap}
         where = player.scene_now()
         x = where["ball_x"]
-        if entered is None and x == x and x >= ENTRY_X and (previous_x is None or x > previous_x):
+        if entered is None and not np.isnan(x) and x >= ENTRY_X and (previous_x is None or x > previous_x):
             entered = k
             if branch == "wipe_entry":
                 wipe_at = k
             elif branch == "wipe_mid":
                 wipe_at = k + MID_DELAY
-        if not reached and x == x and x >= PADDLE_X:
-            located = where["agent_y"] == where["agent_y"]  # not NaN: the agent's paddle was found
+        if not reached and not np.isnan(x) and x >= PADDLE_X:
+            located = not np.isnan(where["agent_y"])  # not NaN: the agent's paddle was found
             reached, gap = True, abs(where["agent_y"] - where["ball_y"]) if located else None
-        if reached and x == x and previous_x is not None and x < previous_x and x < RETURN_X:
+        if reached and not np.isnan(x) and previous_x is not None and x < previous_x and x < RETURN_X:
             return {"outcome": "returned", "steps": k, "gap": gap}
         wipe = wipe_at is not None and k == wipe_at
         if player.recurrent:
@@ -88,7 +88,7 @@ def play_branch(player: Player, branch: str) -> dict:
             return {"outcome": "missed", "steps": k + 1, "gap": gap}
         if step.reward > 0:  # the agent scored, so it returned the ball
             return {"outcome": "returned", "steps": k + 1, "gap": gap}
-        previous_x = x if x == x else previous_x
+        previous_x = x if not np.isnan(x) else previous_x
     return {"outcome": "undecided", "steps": MAX_STEPS, "gap": gap}
 
 
@@ -103,8 +103,8 @@ def run(path: str, episodes: int, seed: int, max_events: int) -> dict:
             while not player.done:
                 where = player.scene_now()
                 x = where["ball_x"]
-                incoming = x == x and previous_x is not None and x > previous_x
-                if x != x or (previous_x is not None and x == x and x < previous_x):
+                incoming = not np.isnan(x) and previous_x is not None and x > previous_x
+                if np.isnan(x) or (previous_x is not None and not np.isnan(x) and x < previous_x):
                     armed = True  # a new incoming ball may trigger once it heads our way
                 if armed and incoming and x >= TRIGGER_X and count < max_events:
                     armed, count = False, count + 1
@@ -119,7 +119,7 @@ def run(path: str, episodes: int, seed: int, max_events: int) -> dict:
                                    "outcomes": {b: o["outcome"] for b, o in outcomes.items()},
                                    "gaps": {b: o["gap"] for b, o in outcomes.items()}})
                 player.step()
-                previous_x = x if x == x else previous_x
+                previous_x = x if not np.isnan(x) else previous_x
     finally:
         player.close()
     totals = {}
@@ -148,7 +148,7 @@ def default_checkpoints(root: Path) -> list[Path]:
     found += root.glob("finetune/attn_lstm_wide/clean_10.0M_to_*/seed_*/final.pt")
     for arch in ("cnn", "lstm"):
         found += root.glob(f"finetune/{arch}/clean_10.0M_to_fog_mask/seed_*/final.pt")
-    return sorted(p for p in found if ".aborted_" not in str(p))
+    return sorted(found)
 
 
 def work(job):

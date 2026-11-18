@@ -6,23 +6,23 @@
 #
 # Steps, in order (script -> what it writes under results/ -> where the paper uses it):
 #   evaluation  evaluate_sweep.py --set final and --set milestones -> evaluations/sweep_stochastic.jsonl;
-#               --set controls -> evaluations/controls_stochastic.jsonl -> Table returns, Table controls, every
+#               --set controls -> evaluations/controls_stochastic.jsonl -> Table 3, Table 6, every
 #               return quoted
 #   recordings  record_rollouts.py -> analysis/rollouts/<run>__final.npz + .json -> input of the next steps
 #   twins       random_control.py -> analysis/rollouts/<run>__final.random.npz (log: analysis/rollouts/
 #               random_control.jsonl) -> the probes' untrained twins
-#   probes      probe_memory.py -> analysis/probes.jsonl -> Figure memory (a), Table memory
+#   probes      probe_memory.py -> analysis/probes.jsonl -> Figure 4a, Table 7
 #   wipes       memory_interventions.py -> analysis/interventions/<run>__final.json
-#               -> Figure memory (b), Table memory, Table fog_memory (top)
-#   paddle      view_interventions.py -> analysis/view_interventions.jsonl -> Table interventions
-#               enemy_shift.py -> analysis/enemy_shift.jsonl -> Figure shortcut
-#   hold        commit_hold.py -> analysis/commit_hold.jsonl -> Table fog_memory (middle, bottom), Figure cnn_blind (a)
-#   attention   attention_maps.py summary -> analysis/attention_maps_attn_lstm_wide.json -> Figure attention (b),
-#               Table attention; attention_maps.py strip -> analysis/attention_strip.npz -> Figure attention (a);
-#               attention_block.py -> analysis/attention_block_controls.jsonl -> Table attention
-#   rallies     rally_regularity.py -> analysis/rally_regularity.json -> Figure cnn_blind (b)
-#   learning    learning_curves.py -> analysis/learning_curves.json -> Figure learning
-#   fog         fog_exposure.py -> evaluations/fog_exposure.jsonl -> Sec. 3.1 (the ball hidden for about 14 steps)
+#               -> Figure 4b, Table 7, Table 5 (top)
+#   paddle      view_interventions.py -> analysis/view_interventions.jsonl -> Table 4
+#               enemy_shift.py -> analysis/enemy_shift.jsonl -> Figure 3
+#   hold        commit_hold.py -> analysis/commit_hold.jsonl -> Table 5 (middle, bottom), Figure 6a
+#   attention   attention_maps.py summary -> analysis/attention_maps_attn_lstm_wide.json -> Figure 5b,
+#               Table 8; attention_maps.py strip -> analysis/attention_strip.npz -> Figure 5a;
+#               attention_block.py -> analysis/attention_block_controls.jsonl -> Table 8
+#   rallies     rally_regularity.py -> analysis/rally_regularity.json -> Figure 6b
+#   learning    learning_curves.py -> analysis/learning_curves.json -> Figure 7
+#   fog         fog_exposure.py -> analysis/fog_exposure.jsonl -> Sec. 3.1 (the ball hidden for about 14 steps)
 #
 # Usage:
 #   bash scripts/run_analyses.sh                      # every step
@@ -96,8 +96,8 @@ if selected learning; then run learning_curves.py; fi
 
 # How long the fog hides the ball (rewrites its file as a whole, so it is not run again once done).
 if selected fog; then
-  if [[ -f results/evaluations/fog_exposure.jsonl ]]; then
-    echo "Skipping fog_exposure.py: results/evaluations/fog_exposure.jsonl exists"
+  if [[ -f results/analysis/fog_exposure.jsonl ]]; then
+    echo "Skipping fog_exposure.py: results/analysis/fog_exposure.jsonl exists"
   else
     run fog_exposure.py --workers "${WORKERS}"
   fi

@@ -1,10 +1,13 @@
+"""The analysis tools (scene edits, snapshots, instrumented player, batch runner) and the experiment scripts,
+on random models."""
+
 import contextlib
 import io
 import json
-from pathlib import Path
-from types import SimpleNamespace
 import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
 import ale_py
 import gymnasium as gym
@@ -163,8 +166,8 @@ class BatchTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 failures = run_all(analyse_for_test, paths, output, "recording", workers=2)
             self.assertEqual(failures, 1)
-            rows = [json.loads(line) for line in output.read_text().splitlines() if line.startswith('{"recording": "/')
-                    or line.startswith('{"recording": "' + folder)]
+            prefixes = ('{"recording": "/', '{"recording": "' + folder)
+            rows = [json.loads(line) for line in output.read_text().splitlines() if line.startswith(prefixes)]
             self.assertEqual(sorted(r["recording"] for r in rows), sorted(str(p) for p in paths if p.stem != "bad"))
             self.assertEqual([r["size"] for r in rows if r["recording"] == str(paths[0])], [-1])  # not redone
             self.assertEqual(finished(output, "recording"), {str(p) for p in paths if p.stem != "bad"})
@@ -231,7 +234,7 @@ class AttentionBlockScriptTests(unittest.TestCase):
 
 class RandomControlTests(unittest.TestCase):
     def test_twin_replays_the_recording_and_feeds_the_probes(self):
-        control, record, probes = (load_script(n) for n in ("random_control", "record_rollouts", "probe_memory"))
+        control, record = (load_script(n) for n in ("random_control", "record_rollouts"))
         with tempfile.TemporaryDirectory() as folder:
             path = make_checkpoint(Path(folder, "model.pt"), "lstm", use_fog=True, mask_enemy=True)
             recorded = record.record(str(path), 2, 10_000)

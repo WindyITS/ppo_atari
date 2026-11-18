@@ -16,7 +16,16 @@ Sources (attention agent, final models trained on Fog+Mask, on their training vi
   hidden ball's height from the LSTM state, over the steps the ball is hidden.
 """
 
-from load import ATTN, BEFORE, INSIDE, attention_rows, head_curve, model_of, returns, window
+from load import (
+    ATTN,
+    BEFORE,
+    INSIDE,
+    attention_rows,
+    head_curve,
+    model_of,
+    returns,
+    window,
+)
 from style import ANALYSIS, read_jsonl, write_table
 
 BRANCHES = ("control", "block_ball", "block_matched", "erase_ball")
@@ -36,11 +45,11 @@ def main() -> None:
     models = sorted((m for m in block if m[2] == "fog_mask"), key=lambda m: (m[1] != "scratch", m[3]))
 
     lines = [r"\begin{tabular}{@{}l r cc cccc cc@{}}", r"\toprule",
-             r" & & \multicolumn{2}{c}{ball head on ball} & \multicolumn{4}{c}{balls returned} "
-             r"& \multicolumn{2}{c}{memory error (px)} \\",
+             (r" & & \multicolumn{2}{c}{ball head on ball} & \multicolumn{4}{c}{balls returned} "
+              r"& \multicolumn{2}{c}{memory error (px)} \\"),
              r"\cmidrule(lr){3-4}\cmidrule(lr){5-8}\cmidrule(l){9-10}",
-             r"Attn on Fog+Mask & return & before & inside & control & ball blocked & matched block & ball erased "
-             r"& control & ball blocked \\", r"\midrule"]
+             (r"Attn on Fog+Mask & return & before & inside & control & ball blocked & matched block & ball erased "
+              r"& control & ball blocked \\"), r"\midrule"]
     for m in models:
         _, kind, _, seed = m
         row = att[m]

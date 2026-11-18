@@ -1,4 +1,4 @@
-"""Attention block (Sec. 3.4, Table tools; Table attention, Sec. 5.4): does the attention agent remember only
+"""Attention block (Sec. 3.4, Table 2; Table 8, Sec. 5.4): does the attention agent remember only
 what it looked at?
 
     uv run python scripts/attention_block.py                         # the paper's models, see below
@@ -21,7 +21,7 @@ action seed:
 Per branch: the hit rate (returned / decided flights, as in scripts/memory_interventions.py), the attention
 mass the block removed (removed_attention, from a side-effect-free forward pass before each blocked step), and
 how well a linear probe reads the hidden ball's height from the LSTM state while the ball is hidden in the
-agent's half (probe_mae in pixels: the "memory error" of Table attention; probe_r2). The probe (ridge regression
+agent's half (probe_mae in pixels: the "memory error" of Table 8; probe_r2). The probe (ridge regression
 of the ball's height on [h, c], penalty chosen by game-grouped cross-validation) is fit on the hidden steps of
 the model's own recording. "paired": each branch minus control over the same flights (probe error, hit rate),
 with a bootstrap 95% interval.
@@ -33,20 +33,20 @@ already in the file are skipped.
 import argparse
 import functools
 import os
-from pathlib import Path
 import sys
 import zlib
+from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
-import numpy as np  # noqa: E402
-import torch  # noqa: E402
+import numpy as np
+import torch
 
-from pong_rl.analysis import scene  # noqa: E402
-from pong_rl.analysis.batch import run_all  # noqa: E402
-from pong_rl.analysis.player import Player  # noqa: E402
-from pong_rl.analysis.rollouts import WINDOW_END, WINDOW_START, incoming_passes, load  # noqa: E402
+from pong_rl.analysis import scene
+from pong_rl.analysis.batch import run_all
+from pong_rl.analysis.player import Player
+from pong_rl.analysis.rollouts import WINDOW_END, WINDOW_START, incoming_passes, load
 
 GRID, CELL = 7, 12      # the encoder's 7x7 map, read as 12-pixel cells of the 84x84 frame
 BLOCK_COLUMNS = (1, 5)  # attention-grid columns strictly between the paddles (opponent: 0, agent: 6)
@@ -136,13 +136,13 @@ def play_branch(player: Player, branch: str, probe) -> dict:
     def result(outcome):
         return {"outcome": outcome, "errors": errors, "truth": truth, "preds": preds, "removed": removed}
 
-    for k in range(MAX_STEPS):
+    for _ in range(MAX_STEPS):
         if player.done:
             return result("undecided")
         where = player.scene_now()
         x, y = where["ball_x"], where["ball_y"]
         blocked, transform = None, None
-        before_fog = x == x and x < WINDOW_START  # x == x: the ball is on the court (not NaN)
+        before_fog = not np.isnan(x) and x < WINDOW_START  # x is NaN when the ball is off the court
         if before_fog and branch == "erase_ball":
             transform = scene.erase_ball
         if before_fog and branch in ("block_ball", "block_matched"):
@@ -150,12 +150,12 @@ def play_branch(player: Player, branch: str, probe) -> dict:
             weights = player.forward(player.obs, player.state)[2]["attention"].mean(0)  # no side effects
             blocked = ball_block if branch == "block_ball" else matched_block(weights, ball_block)
             removed.append(float(weights[blocked].sum()))
-        if not reached and x == x and x >= PADDLE_X:
+        if not reached and not np.isnan(x) and x >= PADDLE_X:
             reached = True
-        if reached and x == x and previous_x is not None and x < previous_x and x < RETURN_X:
+        if reached and not np.isnan(x) and previous_x is not None and x < previous_x and x < RETURN_X:
             return result("returned")
         step = player.step(transform=transform, blocked=blocked)
-        inside = x == x and WINDOW_START <= x < WINDOW_END and not where["visible"] and not reached
+        inside = not np.isnan(x) and WINDOW_START <= x < WINDOW_END and not where["visible"] and not reached
         if inside:  # the ball is hidden in the agent's half: what does the memory say about its height?
             p = float(probe(np.concatenate([step.internals["h"], step.internals["c"]]))[0])
             preds.append(p)
@@ -163,7 +163,7 @@ def play_branch(player: Player, branch: str, probe) -> dict:
             errors.append(abs(p - y))
         if step.reward != 0:
             return result("returned" if step.reward > 0 else "missed")
-        previous_x = x if x == x else previous_x
+        previous_x = x if not np.isnan(x) else previous_x
     return result("undecided")
 
 
@@ -188,9 +188,9 @@ def run(path: Path, episodes: int, seed: int, max_events: int, rollouts: Path) -
             while not player.done:
                 where = player.scene_now()
                 x = where["ball_x"]
-                if x != x or (previous_x is not None and x < previous_x):
+                if np.isnan(x) or (previous_x is not None and x < previous_x):
                     armed = True  # ball gone or heading to the opponent: the next flight our way may trigger
-                incoming = x == x and previous_x is not None and x > previous_x and x < WINDOW_START
+                incoming = not np.isnan(x) and previous_x is not None and x > previous_x and x < WINDOW_START
                 if armed and incoming and count < max_events:
                     armed, count = False, count + 1
                     saved = player.save()
@@ -202,7 +202,7 @@ def run(path: Path, episodes: int, seed: int, max_events: int, rollouts: Path) -
                     player.load(saved)  # back to the original game, unperturbed
                     events.append({"game": game, "t": player.t, "outcomes": outcomes})
                 player.step()
-                previous_x = x if x == x else previous_x
+                previous_x = x if not np.isnan(x) else previous_x
     finally:
         player.close()
     return summarize(path, player, events, probe_r2, recording, episodes, seed)
@@ -217,7 +217,7 @@ def summarize(path, player, events, probe_r2, recording, episodes, seed) -> dict
         preds = np.concatenate([e["outcomes"][b]["preds"] for e in events]) if events else np.array([])
         per_branch[b] = {"return_rate": sum(o == "returned" for o in decided) / len(decided) if decided else None,
                          "probe_mae": float(np.mean(np.abs(preds - truth))) if len(truth) else None,
-                         "probe_r2": r2(truth, preds) if len(truth) > 20 else None, "hidden_steps": int(len(truth))}
+                         "probe_r2": r2(truth, preds) if len(truth) > 20 else None, "hidden_steps": len(truth)}
         removed = [v for e in events for v in e["outcomes"][b]["removed"]]
         if removed:
             per_branch[b]["removed_attention"] = float(np.mean(removed))
@@ -248,7 +248,7 @@ def default_checkpoints(root: Path) -> list[Path]:
     """The attention agent's scratch and curriculum models on Fog+Mask."""
     found = list(root.glob("scratch/attn_lstm_wide/fog_mask/seed_*/final.pt"))
     found += root.glob("finetune/attn_lstm_wide/clean_10.0M_to_fog_mask/seed_*/final.pt")
-    return sorted(p for p in found if ".aborted_" not in str(p))
+    return sorted(found)
 
 
 def describe(row: dict) -> str:

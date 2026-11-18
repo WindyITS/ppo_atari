@@ -1,10 +1,12 @@
+"""The frozen evaluation (pong-eval): seeded games, other views, stored paths and the report file."""
+
 import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import gymnasium as gym
@@ -13,6 +15,8 @@ import torch
 
 from pong_rl.evaluate import evaluate_checkpoint, validate_output_path, write_report
 from pong_rl.models import AGENTS, LSTMAgent, make_agent
+from pong_rl.train import portable_path
+from tests.helpers import inside_temporary_directory
 
 
 class ShortGame(gym.Env):
@@ -153,6 +157,14 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(json.loads(output.read_text()), {"complete": True, "results": [1,2]})
             self.assertEqual(checkpoint.read_bytes(), b"weights")
             self.assertEqual(list(Path(directory).glob(".pong-eval-*.tmp")), [])
+
+
+class StoredPathTests(unittest.TestCase):
+    def test_paths_inside_the_working_directory_are_stored_relative_and_others_as_given(self):
+        with inside_temporary_directory():
+            self.assertEqual(portable_path(Path.cwd() / "checkpoints" / "a.pt"), str(Path("checkpoints", "a.pt")))
+            self.assertEqual(portable_path("checkpoints/a.pt"), str(Path("checkpoints", "a.pt")))
+            self.assertEqual(portable_path("/elsewhere/a.pt"), "/elsewhere/a.pt")
 
 
 if __name__ == "__main__":

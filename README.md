@@ -70,6 +70,25 @@ tests/                        unit tests (pytest)
 
 [`results/README.md`](results/README.md) describes every result file, its fields and the script that writes it.
 
+### Terms: paper and code
+
+| in the paper | in the code |
+|---|---|
+| the opponent's paddle | `enemy` (`--mask-enemy`, `EnemyMaskWrapper`, `enemy_shift.py`, `enemy_y`) |
+| hit rate (share of incoming balls returned) | `return_rate` |
+| CNN, LSTM, Attn (the attention agent) | `--arch` `cnn`, `lstm`, `attn_lstm_wide` |
+| Clean, Mask, Fog, Fog+Mask | views `clean`, `mask`, `fog`, `fog_mask` |
+| curriculum | `finetune` run folders (`checkpoints/finetune/<arch>/clean_10.0M_to_<view>/`, `kind: finetune`) |
+| the 15M curriculum control (Table 6) | run tag `ft15M` (`clean_10.0M_to_fog_mask__ft15M`) |
+| untrained twin | the `random` input of the probes, made by `random_control.py` |
+| memory wipe | `memory_interventions.py` (branches `wipe_before`, `wipe_entry`, `wipe_mid`) |
+| paddle shift | `enemy_shift.py` |
+| paddle hold; ball erased for one flight | `commit_hold.py` (branches `hold_stack`, `blind`) |
+| attention block | `attention_block.py` (branches `block_ball`, `block_matched`) |
+
+Docstrings and READMEs cite figures and tables by their number in [`paper/main.pdf`](paper/main.pdf)
+(Figures 1-7, Tables 1-8).
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/), which also installs the right Python if needed:
@@ -85,8 +104,8 @@ uv run pytest -q     # the unit tests
   preprocessing (`src/pong_rl/envs.py`).
 - Training uses a CUDA GPU when PyTorch finds one, else Apple's MPS, else the CPU. Evaluation and every analysis
   run on the CPU.
-- `run_all.sh` needs bash 4.3 or newer (on macOS, `brew install bash`). Building the paper needs a LaTeX
-  distribution with `latexmk`.
+- `run_all.sh` needs bash 4.3 or newer (macOS ships 3.2: `brew install bash`, then run it with that bash); the
+  script checks and says so. Building the paper needs a LaTeX distribution with `latexmk`.
 
 ## Reproducing the paper
 
@@ -160,7 +179,7 @@ Tables 1 and 2 (the views, the interventions) are written in LaTeX and use no da
 | Table 6, curriculum with the full budget (appendix) | `table_returns.py` | `evaluations/sweep_stochastic.jsonl`, `evaluations/controls_stochastic.jsonl` | `evaluate_sweep.py --set milestones`, `--set controls` |
 | Table 7, probes and wipes per model (appendix) | `table_memory.py` | as Fig. 4 | as Fig. 4 |
 | Table 8, the attention agent per model (appendix) | `table_attention.py` | `analysis/attention_maps_attn_lstm_wide.json`, `analysis/attention_block_controls.jsonl`, `evaluations/sweep_stochastic.jsonl` | `attention_maps.py summary`, `attention_block.py` |
-| numbers quoted in the text | `numbers_text.py`, `numbers_fog_exposure.py` | the files above, `evaluations/fog_exposure.jsonl` | `fog_exposure.py` |
+| numbers quoted in the text | `numbers_text.py`, `numbers_fog_exposure.py` | the files above, `analysis/fog_exposure.jsonl` | `fog_exposure.py` |
 
 Figures are written to `results/figures/<name>.pdf` (included by LaTeX) and `.png`, tables to
 `results/tables/<name>.tex`.
@@ -176,8 +195,9 @@ uv run pong-rl --arch lstm --use-fog --mask-enemy --seed 1
 uv run pong-rl --arch attn_lstm_wide --use-fog --mask-enemy --seed 1 \
     --init-from checkpoints/scratch/attn_lstm_wide/clean/seed_1/step_10.0M.pt
 
-# Frozen evaluation: 30 games from game seed 10000 on the model's training view (the paper's protocol)
-uv run pong-eval checkpoints/scratch/lstm/fog_mask/seed_1/final.pt --output evaluations/lstm_fog_mask_seed_1.json
+# Frozen evaluation: 30 games from game seed 10000 on the model's training view (the paper's protocol);
+# prints a JSON report (--output <file> also saves it)
+uv run pong-eval checkpoints/scratch/lstm/fog_mask/seed_1/final.pt
 ```
 
 `uv run pong-rl --help` and `uv run pong-eval --help` list every option; `--view` evaluates a model on another

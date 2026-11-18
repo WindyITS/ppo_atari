@@ -1,8 +1,9 @@
 """Training variants: --run-tag folders (the 15M-step curriculum control), the finished-run guard,
 long-run milestones and --resume of an interrupted run."""
 
-from pathlib import Path
+import io
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import torch
@@ -45,7 +46,7 @@ class TrainingVariantTests(unittest.TestCase):
             self.assertEqual(final.read_bytes(), before)
 
     def test_long_runs_save_the_extra_milestones(self):
-        self.assertEqual(LONG_RUN_CHECKPOINT_STEPS, (17_500_000, 20_000_000, 22_500_000, 25_000_000, 30_000_000))
+        self.assertEqual(LONG_RUN_CHECKPOINT_STEPS, (17_500_000, 20_000_000, 22_500_000, 25_000_000))
         with inside_temporary_directory(), patch("pong_rl.train.LONG_RUN_CHECKPOINT_STEPS", (7, 9, 11)):
             run_training(Args(num_steps=2, total_timesteps=10, num_envs=1), (0, 3, 5))
             folder = Path("checkpoints", "scratch", "cnn", "clean", "seed_1")
@@ -112,14 +113,20 @@ class TrainingVariantTests(unittest.TestCase):
                 self.resume(folder / "step_5.pt")
 
     def test_cli_parses_and_validates_the_fine_tune_options(self):
-        argv = ["pong-rl", "--arch", "lstm", "--init-from", "p.pt", "--run-tag", "ft15M"]
-        with patch("sys.argv", argv):
-            args = parse_args()
-        self.assertEqual((args.arch, args.init_from, args.run_tag), ("lstm", "p.pt", "ft15M"))
-        for bad in (["--run-tag", "a/b"], ["--arch", "attn_lstm"]):
-            with self.subTest(bad=bad), patch("sys.argv", ["pong-rl", *bad]), \
-                    patch("sys.stderr"), self.assertRaises(SystemExit):
-                parse_args()
+        with inside_temporary_directory():
+            torch.save({"arch": "lstm", "args": {"arch": "lstm"}}, "p.pt")
+            argv = ["pong-rl", "--arch", "lstm", "--init-from", "p.pt", "--run-tag", "ft15M"]
+            with patch("sys.argv", argv):
+                args = parse_args()
+            self.assertEqual((args.arch, args.init_from, args.run_tag), ("lstm", "p.pt", "ft15M"))
+            # A parent of another architecture, or a missing one, is a usage error, not a traceback.
+            for bad, message in ((["--run-tag", "a/b"], "--run-tag"), (["--arch", "transformer"], "invalid choice"),
+                                 (["--arch", "cnn", "--init-from", "p.pt"], "holds a lstm model"),
+                                 (["--init-from", "missing.pt"], "is not a file")):
+                with self.subTest(bad=bad), patch("sys.argv", ["pong-rl", *bad]), \
+                        patch("sys.stderr", new_callable=io.StringIO) as err, self.assertRaises(SystemExit):
+                    parse_args()
+                self.assertIn(message, err.getvalue())
 
 
 if __name__ == "__main__":

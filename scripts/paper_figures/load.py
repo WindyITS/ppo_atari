@@ -12,11 +12,9 @@ import json
 import re
 
 import numpy as np
-
 from style import AGENTS, ANALYSIS, EVALUATIONS, VIEWS, read_jsonl
 
 RUN = re.compile(r"^(scratch|finetune)/([a-z_]+)/(?:clean_10\.0M_to_)?([a-z_]+)/seed_(\d+)$")
-KIND_NAME = {"scratch": "scratch", "finetune": "curriculum"}
 SEEDS = (1, 2, 3)
 
 WIPES = ("control", "wipe_before", "wipe_entry", "wipe_mid")

@@ -5,9 +5,9 @@ where it stopped."""
 import concurrent.futures
 import json
 import multiprocessing
-from pathlib import Path
 import sys
-from typing import Callable
+from collections.abc import Callable
+from pathlib import Path
 
 
 def finished(output: Path, key: str) -> set[str]:

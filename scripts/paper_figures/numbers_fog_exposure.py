@@ -1,5 +1,5 @@
 """How long the fog hides an incoming ball (Section 3: "an incoming ball is hidden for about 14 consecutive agent
-steps"), recomputed from results/evaluations/fog_exposure.jsonl.
+steps"), recomputed from results/analysis/fog_exposure.jsonl.
 
     uv run python scripts/paper_figures/numbers_fog_exposure.py
 
@@ -10,8 +10,7 @@ of the length of the incoming runs, pooled over all games and models, and per mo
 """
 
 import numpy as np
-
-from style import EVALUATIONS, read_jsonl
+from style import ANALYSIS, read_jsonl
 
 
 def describe(lengths) -> str:
@@ -21,7 +20,7 @@ def describe(lengths) -> str:
 
 def main() -> None:
     pooled = []
-    for row in read_jsonl(EVALUATIONS / "fog_exposure.jsonl"):
+    for row in read_jsonl(ANALYSIS / "fog_exposure.jsonl"):
         lengths = [run["length"] for game in row["games"] for run in game["runs"] if run["direction"] == "incoming"]
         pooled += lengths
         print(f"{row['run']:28s} {describe(lengths)}")

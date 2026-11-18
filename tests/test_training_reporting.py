@@ -1,10 +1,12 @@
+"""The per-episode and per-update training logs of every architecture."""
+
 import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import gymnasium as gym
