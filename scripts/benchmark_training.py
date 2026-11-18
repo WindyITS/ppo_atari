@@ -1,6 +1,6 @@
-"""Short isolated training benchmark, without W&B or checkpoint writes.
+"""Short isolated training benchmark, without checkpoint or log writes.
 
-Example: uv run python scripts/benchmark_training.py --parallel-envs --arch attn_lstm --gpu-util
+Example: uv run python scripts/benchmark_training.py --arch attn_lstm_wide --gpu-util
 """
 
 import argparse
@@ -14,7 +14,6 @@ import torch
 
 from pong_rl.envs import make_env
 from pong_rl.models import make_agent
-from pong_rl.parallel_envs import ParallelEnvPool
 from pong_rl.ppo import update_policy
 from pong_rl.rollouts import RolloutCollector
 from pong_rl.train import FRAME_STACK, Args
@@ -24,9 +23,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iterations", type=int, default=12)
     parser.add_argument("--warmup", type=int, default=2)
-    parser.add_argument("--parallel-envs", action="store_true")
     parser.add_argument("--replay-checkpoint-threshold", type=int, default=2048)
-    parser.add_argument("--arch", choices=list(FRAME_STACK), default="attn_lstm")
+    parser.add_argument("--arch", choices=list(FRAME_STACK), default="attn_lstm_wide")
     parser.add_argument("--num-envs", type=int, default=Args.num_envs)
     parser.add_argument("--num-steps", type=int, default=Args.num_steps, help="steps per game per batch")
     parser.add_argument("--update-epochs", type=int, default=Args.update_epochs)
@@ -51,10 +49,8 @@ def main():
     args = Args(arch=parsed.arch, replay_checkpoint_threshold=parsed.replay_checkpoint_threshold,
                 num_envs=parsed.num_envs, num_steps=parsed.num_steps,
                 update_epochs=parsed.update_epochs, num_minibatches=parsed.num_minibatches)
-    factories = [make_env("ALE/Pong-v5", i, False, "benchmark", frame_stack=FRAME_STACK[parsed.arch])
-                 for i in range(parsed.num_envs)]
-    envs = (ParallelEnvPool(factories) if parsed.parallel_envs else
-            gym.vector.SyncVectorEnv(factories, autoreset_mode=gym.vector.AutoresetMode.DISABLED))
+    factories = [make_env("ALE/Pong-v5", frame_stack=FRAME_STACK[parsed.arch]) for _ in range(parsed.num_envs)]
+    envs = gym.vector.SyncVectorEnv(factories, autoreset_mode=gym.vector.AutoresetMode.DISABLED)
     rows = []
 
     def synchronize():

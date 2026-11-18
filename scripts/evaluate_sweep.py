@@ -2,7 +2,6 @@
 
 Run from the project root, e.g. (the defaults are the cnn/lstm protocol in docs/analysis_plan.md):
     uv run python scripts/evaluate_sweep.py
-    uv run python scripts/evaluate_sweep.py --policy greedy --roles scratch --views own   # greedy check
     uv run python scripts/evaluate_sweep.py --dry-run                                     # list the jobs
     uv run python scripts/evaluate_sweep.py --equal-steps    # fine-tune vs scratch after the same k steps
 
@@ -24,11 +23,6 @@ Each (checkpoint, view) job plays the same --episodes games with seeds --seed, -
 result is appended as one JSON line to --output as soon as it finishes. Rerunning with the same output
 skips the jobs already in it (same checkpoint bytes, view and protocol), so an interrupted run resumes.
 If a checkpoint changes, its old rows stay in the file: analyses keep the row whose sha256 matches.
-
-Greedy caveat: sticky actions are off, so a game's start depends only on the number of no-op actions at
-reset (1-30). Seeds 10000-10029 give only 19 distinct no-op counts, so under --policy greedy several games
-are exact repeats (effective n = 19, unevenly weighted). The stochastic policy is unaffected, because the
-action generator differs per seed.
 """
 
 import argparse
@@ -197,7 +191,7 @@ def run_job(job: dict, protocol: dict):
     start = time.time()
     try:
         result = evaluate_checkpoint(job["path"], episodes=protocol["episodes"], seed=protocol["seed"],
-                                     policy=protocol["policy"], device="cpu", view=job["eval_view"], quiet=True)
+                                     device="cpu", view=job["eval_view"], quiet=True)
     except Exception:  # reported by the parent; the other jobs continue
         return None, traceback.format_exc(), time.time() - start
     return result, None, time.time() - start
@@ -239,10 +233,9 @@ def main():
     parser.add_argument("--parent-checkpoint", default="step_10.0M.pt")
     parser.add_argument("--episodes", type=int, default=30)
     parser.add_argument("--seed", type=int, default=10_000)
-    parser.add_argument("--policy", choices=("stochastic", "greedy"), default="stochastic")
     parser.add_argument("--workers", type=int, default=4, help="CPU processes; 0 runs in this process")
     parser.add_argument("--output", type=Path, default=None,
-                        help="JSON lines file (default evaluations/sweep_<policy>.jsonl)")
+                        help="JSON lines file (default evaluations/sweep_stochastic.jsonl)")
     parser.add_argument("--dry-run", action="store_true", help="list the jobs and exit")
     args = parser.parse_args()
     if args.episodes <= 0 or args.seed < 0 or args.workers < 0:
@@ -250,9 +243,10 @@ def main():
     if args.equal_steps:
         args.roles, args.views, args.train_views = ["scratch", "finetune"], ["own"], ["mask", "fog", "fog_mask"]
         args.scratch_files, args.finetune_files = equal_steps_files(args.parent_checkpoint)
-    output = args.output or Path("evaluations") / f"sweep_{args.policy}.jsonl"
+    output = args.output or Path("evaluations") / "sweep_stochastic.jsonl"
+    # "policy" stays in the protocol so rows written before greedy evaluation was removed still match.
     protocol = {"version": PROTOCOL_VERSION, "episodes": args.episodes, "seed": args.seed,
-                "policy": args.policy, "device": "cpu"}
+                "policy": "stochastic", "device": "cpu"}
 
     checkpoints = discover(args.root, args.archs, args.roles, args.parent_checkpoint,
                            args.scratch_files, args.finetune_files, args.train_views, args.finetune_tag)
@@ -280,9 +274,6 @@ def main():
         print(f"{len(checkpoints)} checkpoints ({', '.join(f'{n} {r}' for r, n in counts.items() if n)}), "
               f"{len(jobs)} jobs, {len(jobs) - len(todo)} already in {output}, {len(todo)} to run "
               f"with {args.workers} workers", flush=True)
-        if args.policy == "greedy":
-            print("Note: under greedy play, games with the same number of reset no-ops are exact repeats "
-                  "(see this script's docstring).", flush=True)
         if args.dry_run:
             for job in todo:
                 print(f"  {job['run']}/{job['checkpoint_file']} on {job['eval_view']}")

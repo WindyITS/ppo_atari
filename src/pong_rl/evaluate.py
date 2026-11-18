@@ -1,4 +1,9 @@
-"""Evaluate frozen checkpoints under an explicit, shared protocol, on their own view or any other."""
+"""Evaluate frozen checkpoints under an explicit, shared protocol, on their own view or any other (pong-eval).
+
+Protocol: game i is reset with env seed seed + i and played with the stochastic policy, its actions sampled
+from a CPU torch.Generator seeded with the same number, so every model plays the same games and a result is
+exactly reproducible. The paper's evaluation is 30 games from seed 10000 on each model's own view.
+"""
 
 import argparse
 from contextlib import contextmanager
@@ -30,6 +35,7 @@ def view_name(use_fog: bool, mask_enemy: bool) -> str:
 
 
 def _checkpoint_config(checkpoint: dict) -> dict:
+    """The checkpoint's training settings with its arch, after checking they are complete and consistent."""
     args = checkpoint["args"]
     arch = checkpoint.get("arch", args.get("arch", "cnn"))
     if arch not in FRAME_STACK or ("arch" in args and args["arch"] != arch):
@@ -49,9 +55,8 @@ def _checkpoint_config(checkpoint: dict) -> dict:
 def evaluate_checkpoint(
     checkpoint_path: str | Path,
     *,
-    episodes: int = 20,
+    episodes: int = 30,
     seed: int = 10_000,
-    policy: str = "stochastic",
     device: str = "cpu",
     view: str = "own",
     quiet: bool = False,
@@ -62,8 +67,6 @@ def evaluate_checkpoint(
         raise ValueError(f"view must be own or one of {', '.join(VIEWS)}")
     if episodes <= 0 or seed < 0 or seed + episodes - 1 >= 2**63:
         raise ValueError("episodes must be positive and seeds must fit in [0, 2**63)")
-    if policy not in ("stochastic", "greedy"):
-        raise ValueError("policy must be stochastic or greedy")
     path = Path(checkpoint_path)
     # Read once so the hash always identifies exactly the checkpoint evaluated.
     data = path.read_bytes()
@@ -72,7 +75,7 @@ def evaluate_checkpoint(
     arch = config["arch"]
     eval_flags = (config["use_fog"], config["mask_enemy"]) if view == "own" else VIEWS[view]
     with _evaluation_torch_settings():
-        return _run_episodes(path, data, checkpoint, config, arch, episodes, seed, policy, device, eval_flags, quiet)
+        return _run_episodes(path, data, checkpoint, config, arch, episodes, seed, device, eval_flags, quiet)
 
 
 @contextmanager
@@ -88,11 +91,10 @@ def _evaluation_torch_settings():
         torch.backends.cudnn.deterministic = deterministic
 
 
-def _run_episodes(path, data, checkpoint, config, arch, episodes, seed, policy, device, eval_flags, quiet) -> dict:
+def _run_episodes(path, data, checkpoint, config, arch, episodes, seed, device, eval_flags, quiet) -> dict:
     use_fog, mask_enemy = eval_flags
     envs = gym.vector.SyncVectorEnv(
-        [make_env(config["env_id"], 0, False, "evaluation", use_fog=use_fog,
-                  mask_enemy=mask_enemy, frame_stack=FRAME_STACK[arch])],
+        [make_env(config["env_id"], use_fog=use_fog, mask_enemy=mask_enemy, frame_stack=FRAME_STACK[arch])],
         # Reset explicitly with the next evaluation seed after either end flag.
         autoreset_mode=gym.vector.AutoresetMode.DISABLED,
     )
@@ -119,12 +121,8 @@ def _run_episodes(path, data, checkpoint, config, arch, episodes, seed, policy, 
                     hidden, state = agent.get_states(tensor, state, torch.zeros(1, device=device))
                 else:
                     hidden = agent.get_hidden(tensor)
-                logits = agent.actor(hidden)
-                if policy == "greedy":
-                    action = logits.argmax(dim=-1).cpu().numpy()
-                else:
-                    probabilities = torch.softmax(logits, dim=-1).cpu()
-                    action = torch.multinomial(probabilities, 1, generator=generator).flatten().numpy()
+                probabilities = torch.softmax(agent.actor(hidden), dim=-1).cpu()
+                action = torch.multinomial(probabilities, 1, generator=generator).flatten().numpy()
                 obs, rewards, terminated, truncated, _ = envs.step(action)
                 episode_return += float(rewards[0])
                 episode_length += 1
@@ -132,9 +130,7 @@ def _run_episodes(path, data, checkpoint, config, arch, episodes, seed, policy, 
                 if terminated[0] or truncated[0]:
                     record = Episode(total_steps, episode_return, episode_length,
                                      bool(terminated[0]), bool(truncated[0]))
-                    records.append({"env_seed": episode_seed,
-                                    "action_seed": episode_seed if policy == "stochastic" else None,
-                                    **record.to_dict()})
+                    records.append({"env_seed": episode_seed, "action_seed": episode_seed, **record.to_dict()})
                     if not quiet:
                         print(f"{path.name}: episode {episode_index + 1}/{episodes}, "
                               f"return={episode_return}, length={episode_length}, outcome={record.outcome}",
@@ -202,9 +198,8 @@ def write_report(output: Path, report: dict):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoints", nargs="+", type=Path)
-    parser.add_argument("--episodes", type=int, default=20)
+    parser.add_argument("--episodes", type=int, default=30)
     parser.add_argument("--seed", type=int, default=10_000, help="first evaluation seed; incremented each episode")
-    parser.add_argument("--policy", choices=("stochastic", "greedy"), default="stochastic")
     parser.add_argument("--device", choices=("cpu", "cuda", "mps"), default="cpu")
     parser.add_argument("--view", choices=("own", *VIEWS), default="own",
                         help="view to play: own (each checkpoint's training view) or a fixed one for all")
@@ -224,8 +219,8 @@ def main():
         "protocol": {
             "episodes_per_checkpoint": args.episodes,
             "env_seeds": list(range(args.seed, args.seed + args.episodes)),
-            "policy": args.policy,
-            "action_rng": "CPU torch.Generator reset to env_seed per episode" if args.policy == "stochastic" else None,
+            "policy": "stochastic",
+            "action_rng": "CPU torch.Generator reset to env_seed per episode",
             "device": args.device,
             "view": args.view,
             "software_versions": software_versions(),
@@ -237,7 +232,7 @@ def main():
     }
     for index, path in enumerate(args.checkpoints):
         report["results"].append(evaluate_checkpoint(path, episodes=args.episodes, seed=args.seed,
-                                                    policy=args.policy, device=args.device, view=args.view))
+                                                    device=args.device, view=args.view))
         report["complete"] = index == len(args.checkpoints) - 1
         if args.output:
             write_report(args.output, report)

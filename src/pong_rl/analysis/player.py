@@ -5,7 +5,7 @@ action generator (CPU torch.Generator seeded with the game's seed) and sampling 
 intervention it plays exactly the evaluation's games. On top it exposes, at each step:
   - scene: ball and paddle positions on the unoccluded frame (pong_rl.analysis.scene.locate)
   - the policy's probabilities, the value and the model's internals (cnn: 512 features; lstm: 512 encoder
-    features fed to the LSTM, h and c; attn_lstm: h, c and the attention weights)
+    features fed to the LSTM, h and c; attn_lstm_wide: h, c and the attention weights)
 and accepts interventions on what the model sees (transform) or remembers (wipe), plus snapshots of the
 whole game (environment, memory, action generator) to replay a moment under different interventions.
 """
@@ -56,7 +56,7 @@ class Player:
         self.train_view = view_name(config["use_fog"], config["mask_enemy"])
         self.view = self.train_view if view == "own" else view
         use_fog, mask_enemy = VIEWS[self.view]
-        self.env = make_env(config["env_id"], 0, False, "analysis", use_fog=use_fog, mask_enemy=mask_enemy,
+        self.env = make_env(config["env_id"], use_fog=use_fog, mask_enemy=mask_enemy,
                             frame_stack=FRAME_STACK[self.arch], tap_clean_frame=True)()
         spaces = SimpleNamespace(single_observation_space=self.env.observation_space,
                                  single_action_space=self.env.action_space)
@@ -86,12 +86,12 @@ class Player:
     @torch.inference_mode()
     def forward(self, obs: np.ndarray, state=None, blocked: np.ndarray | None = None):
         """Policy outputs for an observation (stack, 84, 84) from a memory state, without side effects.
-        blocked (attn_lstm only): bool (49,) attention cells the agent may not look at.
+        blocked (attn_lstm_wide only): bool (49,) attention cells the agent may not look at.
         Returns (probs (6,), value, internals, next state)."""
         x = torch.as_tensor(obs[None], dtype=torch.float32)
         internals = {}
         if blocked is not None and not isinstance(self.agent, AttentionLSTMAgent):
-            raise ValueError("blocked attention cells need an attn_lstm agent")
+            raise ValueError("blocked attention cells need an attn_lstm_wide agent")
         if isinstance(self.agent, AttentionLSTMAgent):
             mask = None if blocked is None else torch.as_tensor(np.asarray(blocked, bool)[None])
             hidden, state, attention = self.agent.get_states_and_attention(x, state, None, mask)
@@ -115,7 +115,7 @@ class Player:
              blocked: np.ndarray | None = None) -> Step:
         """Play one agent step. transform changes what the model sees (not the game); wipe empties the memory
         before this step (recurrent agents); action overrides the sampled action (the generator still draws);
-        blocked (attn_lstm) removes attention cells for this step."""
+        blocked (attn_lstm_wide) removes attention cells for this step."""
         if self.done:
             raise RuntimeError("the game is over; call reset")
         where = scene.locate(self.clean_frame(), self.obs[-1])

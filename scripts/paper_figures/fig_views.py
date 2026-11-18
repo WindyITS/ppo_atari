@@ -49,7 +49,7 @@ def record_flight(seed: int = SEED, max_steps: int = 4000):
     """Lockstep games, one per view. Returns, for each agent step of one flight (from the opponent's hit to the
     agent's paddle, plus the first step of the return): the ball's and paddles' positions on the clean 84x84
     frame, whether each view shows the ball, and every view's frame."""
-    envs = {v: make_env("ALE/Pong-v5", 0, False, "figure", use_fog=f, mask_enemy=m, frame_stack=1,
+    envs = {v: make_env("ALE/Pong-v5", use_fog=f, mask_enemy=m, frame_stack=1,
                         tap_clean_frame=True)() for v, (f, m) in FLAGS.items()}
     seen = {v: np.asarray(env.reset(seed=seed)[0])[-1] for v, env in envs.items()}
     steps = []  # dicts: x, y, where (scene.locate on the clean frame), visible{view}, frames{view}

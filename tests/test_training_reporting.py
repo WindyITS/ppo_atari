@@ -39,13 +39,12 @@ class TrainingReportingTests(unittest.TestCase):
         # Initialize PyTorch's lazy optimizer/device registry before mocking device probes.
         torch.optim.Adam([torch.nn.Parameter(torch.zeros(1))])
 
-    def test_same_step_vector_outcomes_and_window_metrics_for_both_models(self):
-        for arch in ("cnn", "lstm", "attn_lstm"):
+    def test_episode_and_update_logs_for_every_architecture(self):
+        for arch in ("cnn", "lstm", "attn_lstm_wide"):
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
                 def factory(*args, **kwargs):
                     return lambda: gym.wrappers.RecordEpisodeStatistics(TwoStepGame(kwargs["frame_stack"]))
-                args = Args(arch=arch, total_timesteps=1024, num_envs=8, num_steps=2, track=True,
-                            save_model=False, report_window_steps=128)
+                args = Args(arch=arch, total_timesteps=1024, num_envs=8, num_steps=2, save_model=False)
                 cwd = Path.cwd()
                 try:
                     os.chdir(directory)
@@ -53,7 +52,6 @@ class TrainingReportingTests(unittest.TestCase):
                           patch("pong_rl.train.make_env", factory),
                           patch("pong_rl.train.torch.cuda.is_available", return_value=False),
                           patch("pong_rl.train.torch.backends.mps.is_available", return_value=False),
-                          patch("pong_rl.train.wandb") as tracker,
                           contextlib.redirect_stdout(io.StringIO())):
                         main()
                     records = [json.loads(line) for line in next(Path("logs", "scratch", arch, "clean", "seed_1").glob("episodes_*.jsonl")).read_text().splitlines()]
@@ -64,14 +62,10 @@ class TrainingReportingTests(unittest.TestCase):
                     self.assertEqual(len(updates), 64)  # 1024 steps / (8 games x 2 steps)
                     self.assertEqual(updates[-1]["global_step"], 1024)
                     self.assertTrue(all("losses/approx_kl" in row for row in updates))
-                    metrics = tracker.log.call_args_list[-1].args[0]
-                    self.assertEqual(metrics["charts/window/start_step_exclusive"], 896)
-                    self.assertEqual(metrics["charts/window/end_step_inclusive"], 1024)
-                    self.assertEqual(metrics["charts/window/episodes"], 64)
-                    self.assertEqual(metrics["charts/window/completed_games"], 32)
-                    self.assertEqual(metrics["charts/window/timeouts"], 32)
-                    self.assertEqual(metrics["charts/window/completed_win_rate"], 1)
-                    self.assertEqual(metrics["charts/window/mean_episode_length"], 2)
+                    # The learning curves (scripts/learning_curves.py) read global_step and episode_return.
+                    self.assertEqual(records[-1]["global_step"], 1024)
+                    self.assertTrue(all(row["episode_return"] == 2 for row in records))
+                    self.assertTrue(all(row["run"] == f"scratch/{arch}/clean/seed_1" for row in records))
                 finally:
                     os.chdir(cwd)
 

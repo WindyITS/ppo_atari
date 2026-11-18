@@ -60,8 +60,7 @@ class RolloutCollector:
     rollout's end and at a timeout (final observation, pre-reset memory); a genuine game end has
     zero bootstrap value. Memory carries over to the next rollout.
 
-    envs is a SyncVectorEnv with autoreset disabled (its games are stepped and reset individually)
-    or a ParallelEnvPool.
+    envs is a SyncVectorEnv with autoreset disabled: its games are stepped and reset individually.
     """
 
     def __init__(self, envs, agent, device, seed, num_steps=256, start_step=0):
@@ -91,8 +90,7 @@ class RolloutCollector:
                 action, logp, _, value = self.agent.get_action_and_value(obs)
             actions, logps, values = action.cpu().tolist(), logp.cpu().tolist(), value.flatten().cpu().tolist()
             self.global_step += n
-            results = (self.envs.step_each(actions) if hasattr(self.envs, "step_each") else
-                       [env.step(a) for env, a in zip(self.envs.envs, actions)])
+            results = [env.step(a) for env, a in zip(self.envs.envs, actions)]
             for i, (next_obs, reward, term, trunc, info) in enumerate(results):
                 pending[i].append((self.observations[i].copy(), actions[i], logps[i], values[i], float(reward)))
                 points += int(reward != 0)  # raw Pong reward: +1 or -1 for each point

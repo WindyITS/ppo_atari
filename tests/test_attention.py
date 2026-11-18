@@ -1,3 +1,5 @@
+"""The attention agent (attn_lstm_wide), and the weight names every architecture's checkpoints rely on."""
+
 import io
 import unittest
 from types import SimpleNamespace
@@ -6,8 +8,8 @@ import gymnasium as gym
 import numpy as np
 import torch
 
-from pong_rl.models import Agent, AttentionLSTMAgent, LSTMAgent, WideAttentionLSTMAgent, make_agent, zero_lstm_state
-from pong_rl.train import FRAME_STACK, LEARNING_RATE, REINIT_MODULES
+from pong_rl.models import AGENTS, Agent, AttentionLSTMAgent, LSTMAgent, make_agent, zero_lstm_state
+from pong_rl.train import FRAME_STACK, LEARNING_RATE
 
 
 def spaces(channels=1):
@@ -26,7 +28,27 @@ class AttentionAgentTests(unittest.TestCase):
 
     def setUp(self):
         torch.manual_seed(3)
-        self.agent = AttentionLSTMAgent(spaces())
+        self.agent = make_agent("attn_lstm_wide", spaces())
+
+    def test_eight_heads_and_a_512_unit_relu_layer_feed_the_lstm(self):
+        self.assertIsInstance(self.agent, AttentionLSTMAgent)
+        self.assertEqual((self.agent.heads, self.agent.key_size, self.agent.value_size), (8, 64, 320))
+        linear, relu = self.agent.readout_mlp
+        self.assertEqual((linear.in_features, linear.out_features), (8 * 320, 512))
+        self.assertIsInstance(relu, torch.nn.ReLU)
+        self.assertEqual((self.agent.lstm.input_size, self.agent.lstm.hidden_size), (512, 128))
+
+    def test_the_readout_is_a_nonlinear_summary_of_the_cells(self):
+        # With linear values, values -> attention average -> readout layer would be one linear map.
+        linear, relu = self.agent.values
+        self.assertEqual((linear.in_features, linear.out_features), (66, 8 * 320))
+        self.assertIsInstance(relu, torch.nn.ReLU)
+
+    def test_size_matches_the_lstm_agent_with_the_same_memory(self):
+        attention = sum(p.numel() for p in self.agent.parameters())
+        lstm = sum(p.numel() for p in LSTMAgent(spaces()).parameters())
+        self.assertEqual(attention, 1_984_551)
+        self.assertLess(abs(attention - lstm) / lstm, 0.015)
 
     def test_weights_are_distributions_over_the_49_cells(self):
         x = frames(4, 3)
@@ -34,9 +56,19 @@ class AttentionAgentTests(unittest.TestCase):
             x, zero_lstm_state(3, torch.device("cpu")), torch.zeros(12))
         self.assertEqual(hidden.shape, (12, 128))
         self.assertEqual((h.shape, c.shape), ((1, 3, 128), (1, 3, 128)))
-        self.assertEqual(weights.shape, (12, 2, 49))
+        self.assertEqual(weights.shape, (12, 8, 49))
         self.assertTrue(torch.all(weights >= 0))
-        torch.testing.assert_close(weights.sum(-1), torch.ones(12, 2))
+        torch.testing.assert_close(weights.sum(-1), torch.ones(12, 8))
+
+    def test_blocked_cells_get_no_attention(self):
+        x = frames(3, 2)
+        blocked = torch.zeros(6, 49, dtype=torch.bool)
+        blocked[:, :10] = True
+        with torch.no_grad():
+            _, _, masked = self.agent.get_states_and_attention(
+                x, zero_lstm_state(2, torch.device("cpu")), torch.zeros(6), blocked=blocked)
+        self.assertTrue(torch.all(masked[:, :, :10] == 0))
+        torch.testing.assert_close(masked.sum(-1), torch.ones(6, 8))
 
     def test_one_call_over_a_sequence_equals_step_by_step_calls_with_resets(self):
         steps, batch = 6, 2
@@ -85,8 +117,8 @@ class AttentionAgentTests(unittest.TestCase):
 
     def test_the_readout_is_the_only_path_from_the_frame_to_the_memory(self):
         with torch.no_grad():
-            self.agent.values.weight.zero_()
-            self.agent.values.bias.zero_()
+            self.agent.values[0].weight.zero_()
+            self.agent.values[0].bias.zero_()
             state = (torch.randn(1, 2, 128), torch.randn(1, 2, 128))
             first, _ = self.agent.get_states(frames(2, 2), state, torch.zeros(4))
             second, _ = self.agent.get_states(frames(2, 2), state, torch.zeros(4))
@@ -100,86 +132,7 @@ class AttentionAgentTests(unittest.TestCase):
         torch.testing.assert_close(positions[6], torch.tensor([1.0, -1.0]))
         torch.testing.assert_close(positions[48], torch.tensor([1.0, 1.0]))
         self.assertEqual(self.agent.keys.in_features, 66)
-        self.assertEqual(self.agent.values.in_features, 66)
-
-    def test_checkpoint_round_trip_is_strict_and_position_buffer_is_not_saved(self):
-        state = self.agent.state_dict()
-        self.assertNotIn("positions", state)
-        buffer = io.BytesIO()
-        torch.save(state, buffer)
-        buffer.seek(0)
-        restored = make_agent("attn_lstm", spaces())
-        restored.load_state_dict(torch.load(buffer, weights_only=True), strict=True)
-        x = frames(2, 1)
-        with torch.no_grad():
-            expected, _ = self.agent.get_states(x, zero_lstm_state(1, torch.device("cpu")), torch.zeros(2))
-            actual, _ = restored.get_states(x, zero_lstm_state(1, torch.device("cpu")), torch.zeros(2))
-        torch.testing.assert_close(actual, expected)
-
-    def test_parameter_count(self):
-        self.assertEqual(sum(p.numel() for p in self.agent.parameters()), 225_959)
-
-
-class WideAttentionAgentTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        torch.set_num_threads(1)
-
-    def setUp(self):
-        torch.manual_seed(3)
-        self.agent = make_agent("attn_lstm_wide", spaces())
-
-    def test_size_matches_the_lstm_agent_with_the_same_memory(self):
-        wide = sum(p.numel() for p in self.agent.parameters())
-        lstm = sum(p.numel() for p in LSTMAgent(spaces()).parameters())
-        self.assertEqual(wide, 1_984_551)
-        self.assertLess(abs(wide - lstm) / lstm, 0.015)
-        self.assertEqual(self.agent.lstm.hidden_size, 128)
-
-    def test_the_readout_is_a_nonlinear_summary_of_the_cells(self):
-        # With linear values, values -> attention average -> readout layer would be one linear map.
-        linear, relu = self.agent.values
-        self.assertEqual((linear.in_features, linear.out_features), (66, 8 * 320))
-        self.assertIsInstance(relu, torch.nn.ReLU)
-
-    def test_eight_heads_and_a_512_unit_relu_layer_feed_the_lstm(self):
-        self.assertIsInstance(self.agent, WideAttentionLSTMAgent)
-        self.assertEqual((self.agent.heads, self.agent.key_size, self.agent.value_size), (8, 64, 320))
-        linear, relu = self.agent.readout_mlp
-        self.assertEqual((linear.in_features, linear.out_features), (8 * 320, 512))
-        self.assertIsInstance(relu, torch.nn.ReLU)
-        self.assertEqual(self.agent.lstm.input_size, 512)
-
-    def test_attention_is_a_distribution_per_head_and_blocking_removes_cells(self):
-        x = frames(3, 2)
-        blocked = torch.zeros(6, 49, dtype=torch.bool)
-        blocked[:, :10] = True
-        with torch.no_grad():
-            hidden, _, weights = self.agent.get_states_and_attention(
-                x, zero_lstm_state(2, torch.device("cpu")), torch.zeros(6))
-            _, _, masked = self.agent.get_states_and_attention(
-                x, zero_lstm_state(2, torch.device("cpu")), torch.zeros(6), blocked=blocked)
-        self.assertEqual((hidden.shape, weights.shape), ((6, 128), (6, 8, 49)))
-        torch.testing.assert_close(weights.sum(-1), torch.ones(6, 8))
-        self.assertTrue(torch.all(masked[:, :, :10] == 0))
-        torch.testing.assert_close(masked.sum(-1), torch.ones(6, 8))
-
-    def test_one_call_over_a_sequence_equals_step_by_step_calls_with_resets(self):
-        steps, batch = 5, 2
-        x = frames(steps, batch)
-        done = torch.zeros(steps * batch)
-        done[2 * batch + 1] = 1
-        start = (torch.randn(1, batch, 128), torch.randn(1, batch, 128))
-        with torch.no_grad():
-            hidden, final = self.agent.get_states(x, start, done)
-            state, outputs = start, []
-            for t in range(steps):
-                rows = slice(t * batch, (t + 1) * batch)
-                out, state = self.agent.get_states(x[rows], state, done[rows])
-                outputs.append(out)
-        torch.testing.assert_close(hidden, torch.cat(outputs))
-        for actual, expected in zip(final, state):
-            torch.testing.assert_close(actual, expected)
+        self.assertEqual(self.agent.values[0].in_features, 66)
 
     def test_gradients_reach_every_parameter(self):
         _, logp, entropy, value, _ = self.agent.get_action_and_value(
@@ -189,32 +142,41 @@ class WideAttentionAgentTests(unittest.TestCase):
             self.assertIsNotNone(parameter.grad, name)
             self.assertGreater(parameter.grad.abs().sum().item(), 0, name)
 
-    def test_checkpoint_round_trip_is_strict_and_not_interchangeable_with_attn_lstm(self):
+    def test_checkpoint_round_trip_is_strict_and_position_buffer_is_not_saved(self):
         state = self.agent.state_dict()
+        self.assertNotIn("positions", state)
+        buffer = io.BytesIO()
+        torch.save(state, buffer)
+        buffer.seek(0)
         restored = make_agent("attn_lstm_wide", spaces())
-        restored.load_state_dict(state, strict=True)
+        restored.load_state_dict(torch.load(buffer, weights_only=True), strict=True)
         x = frames(2, 1)
         with torch.no_grad():
             expected, _ = self.agent.get_states(x, zero_lstm_state(1, torch.device("cpu")), torch.zeros(2))
             actual, _ = restored.get_states(x, zero_lstm_state(1, torch.device("cpu")), torch.zeros(2))
         torch.testing.assert_close(actual, expected)
-        with self.assertRaises(RuntimeError):
-            make_agent("attn_lstm", spaces()).load_state_dict(state, strict=True)
 
-    def test_training_defaults_match_attn_lstm(self):
-        self.assertEqual(FRAME_STACK["attn_lstm_wide"], FRAME_STACK["attn_lstm"])
-        self.assertEqual(LEARNING_RATE["attn_lstm_wide"], LEARNING_RATE["attn_lstm"])
-        self.assertIn("readout_mlp", REINIT_MODULES)
+
+class ArchitectureTableTests(unittest.TestCase):
+    def test_every_architecture_has_a_frame_stack_and_a_learning_rate(self):
+        self.assertEqual(list(AGENTS), ["cnn", "lstm", "attn_lstm_wide"])
+        self.assertEqual(FRAME_STACK, {"cnn": 4, "lstm": 1, "attn_lstm_wide": 1})
+        self.assertEqual(LEARNING_RATE, {"cnn": 1e-3, "lstm": 1e-3, "attn_lstm_wide": 1e-3})
 
 
 class ExistingCheckpointCompatibilityTests(unittest.TestCase):
-    def test_attn_lstm_weight_names_are_unchanged(self):
-        self.assertEqual(list(AttentionLSTMAgent(spaces()).state_dict()),
-                         ["encoder.0.weight", "encoder.0.bias", "encoder.2.weight", "encoder.2.bias",
-                          "encoder.4.weight", "encoder.4.bias", "keys.weight", "keys.bias", "values.weight",
-                          "values.bias", "query.weight", "query.bias", "lstm.weight_ih_l0", "lstm.weight_hh_l0",
-                          "lstm.bias_ih_l0", "lstm.bias_hh_l0", "actor.weight", "actor.bias", "critic.weight",
-                          "critic.bias"])
+    """Saved checkpoints load strictly, so weight names and shapes must never change."""
+
+    def test_attention_weight_names_and_shapes_are_unchanged(self):
+        shapes = {name: tuple(value.shape) for name, value in AttentionLSTMAgent(spaces()).state_dict().items()}
+        self.assertEqual(shapes, {
+            "encoder.0.weight": (32, 1, 8, 8), "encoder.0.bias": (32,), "encoder.2.weight": (64, 32, 4, 4),
+            "encoder.2.bias": (64,), "encoder.4.weight": (64, 64, 3, 3), "encoder.4.bias": (64,),
+            "keys.weight": (512, 66), "keys.bias": (512,), "values.0.weight": (2560, 66), "values.0.bias": (2560,),
+            "query.weight": (512, 128), "query.bias": (512,), "readout_mlp.0.weight": (512, 2560),
+            "readout_mlp.0.bias": (512,), "lstm.weight_ih_l0": (512, 512), "lstm.weight_hh_l0": (512, 128),
+            "lstm.bias_ih_l0": (512,), "lstm.bias_hh_l0": (512,), "actor.weight": (6, 128), "actor.bias": (6,),
+            "critic.weight": (1, 128), "critic.bias": (1,)})
 
     def test_cnn_and_lstm_weight_names_and_sizes_are_unchanged(self):
         cnn = Agent(spaces(4))

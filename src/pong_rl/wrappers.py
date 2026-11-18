@@ -1,3 +1,5 @@
+"""Occlusion wrappers that define the views: fog over the agent's half, a mask over the enemy paddle."""
+
 import gymnasium as gym
 import numpy as np
 

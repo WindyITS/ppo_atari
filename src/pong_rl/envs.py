@@ -1,3 +1,5 @@
+"""The Pong environment every agent plays: standard Atari preprocessing, then the view's occlusions."""
+
 import gymnasium as gym
 
 from pong_rl.wrappers import CleanFrameTap, EnemyMaskWrapper, FogWrapper
@@ -5,32 +7,20 @@ from pong_rl.wrappers import CleanFrameTap, EnemyMaskWrapper, FogWrapper
 
 def make_env(
     env_id: str,
-    idx: int,
-    capture_video: bool,
-    run_name: str,
     use_fog: bool = False,
     mask_enemy: bool = False,
     frame_stack: int = 4,
     tap_clean_frame: bool = False,
 ):
-    """tap_clean_frame: keep the unoccluded frame readable as env.get_wrapper_attr("clean_frame")."""
+    """A thunk that builds one game (gym.vector.SyncVectorEnv takes a list of them).
+
+    use_fog / mask_enemy select the view; frame_stack is the number of frames per observation.
+    tap_clean_frame: keep the unoccluded frame readable as env.get_wrapper_attr("clean_frame").
+    """
     def thunk():
         # Match DeepMind 2013/2015 & CleanRL PongNoFrameskip-v4:
         # frameskip=1 (handled by AtariPreprocessing) and repeat_action_probability=0.0 (no sticky actions)
-        if capture_video and idx == 0:
-            env = gym.make(
-                env_id,
-                frameskip=1,
-                repeat_action_probability=0.0,
-                render_mode="rgb_array",
-            )
-            env = gym.wrappers.RecordVideo(env, f"videos/{run_name}")
-        else:
-            env = gym.make(
-                env_id,
-                frameskip=1,
-                repeat_action_probability=0.0,
-            )
+        env = gym.make(env_id, frameskip=1, repeat_action_probability=0.0)
         env = gym.wrappers.AtariPreprocessing(
             env,
             noop_max=30,

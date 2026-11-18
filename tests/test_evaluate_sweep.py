@@ -51,12 +51,12 @@ def make_tree(root):
     # Must be ignored: an aborted run, another architecture, a parent whose run did not finish,
     # a fine-tune from another parent checkpoint.
     save(root, "scratch/cnn/fog/seed_1.aborted_20261105_101010/final.pt", "cnn", "fog")
-    save(root, "scratch/attn_lstm/clean/seed_1/final.pt", "attn_lstm", "clean")
+    save(root, "scratch/attn_lstm_wide/clean/seed_1/final.pt", "attn_lstm_wide", "clean")
     save(root, "scratch/lstm/clean/seed_3/step_10.0M.pt", "lstm", "clean")
     save(root, "finetune/cnn/clean_05.0M_to_fog/seed_1/final.pt", "cnn", "fog", kind="finetune")
 
 
-def fake_evaluate(path, *, episodes, seed, policy, device, view, quiet):
+def fake_evaluate(path, *, episodes, seed, device, view, quiet):
     """Stands in for evaluate_checkpoint: same identifying fields, no games."""
     path = Path(path)
     args = torch.load(path, weights_only=True)["args"]
@@ -87,7 +87,7 @@ class SweepTests(unittest.TestCase):
             found = sweep.discover(Path(root), ["cnn", "lstm"], sweep.ROLES, "step_10.0M.pt")
             roles = [role for role, _ in found]
             self.assertEqual((roles.count("scratch"), roles.count("finetune"), roles.count("parent")), (16, 12, 4))
-            self.assertFalse(any(".aborted_" in str(p) or "attn_lstm" in str(p) or "seed_3" in str(p)
+            self.assertFalse(any(".aborted_" in str(p) or "attn_lstm_wide" in str(p) or "seed_3" in str(p)
                                  or "05.0M" in str(p) for _, p in found))
 
     def test_equal_steps_pairs_scratch_k_with_finetune_10_plus_k_on_the_target_views(self):
@@ -239,7 +239,7 @@ class SweepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             save(root, "scratch/lstm/fog/seed_1/final.pt", "lstm", "fog", weights=weights)
             output = Path(root, "eval.jsonl")
-            # A real subprocess, as on the host: spawn workers must be able to import the script.
+            # A real subprocess, as in practice: spawn workers must be able to import the script.
             done = subprocess.run([sys.executable, str(SCRIPT), "--root", root, "--workers", "2", "--episodes", "1",
                                    "--output", str(output), "--views", "own", "clean"],
                                   capture_output=True, text=True, timeout=300)

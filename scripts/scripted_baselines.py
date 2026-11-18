@@ -103,7 +103,7 @@ class Policy:
 
 def play(name: str, view: str, episodes: int, seed: int) -> dict:
     use_fog, mask_enemy = VIEWS[view]
-    env = make_env("ALE/Pong-v5", 0, False, "baseline", use_fog=use_fog, mask_enemy=mask_enemy, frame_stack=1,
+    env = make_env("ALE/Pong-v5", use_fog=use_fog, mask_enemy=mask_enemy, frame_stack=1,
                    tap_clean_frame=True)()
     policy = Policy(name)
     returns, returned, missed = [], 0, 0

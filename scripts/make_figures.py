@@ -116,7 +116,7 @@ def fig_views(data: Path, out: Path):
     from pong_rl.envs import make_env
     from pong_rl.wrappers import COURT_Y_MAX, COURT_Y_MIN
     flags = {"clean": (False, False), "mask": (False, True), "fog": (True, False), "fog_mask": (True, True)}
-    envs = {v: make_env("ALE/Pong-v5", 0, False, "figure", use_fog=f, mask_enemy=m, frame_stack=1,
+    envs = {v: make_env("ALE/Pong-v5", use_fog=f, mask_enemy=m, frame_stack=1,
                         tap_clean_frame=True)() for v, (f, m) in flags.items()}
     frames = {v: env.reset(seed=7)[0] for v, env in envs.items()}
     rng = np.random.default_rng(0)
@@ -449,7 +449,7 @@ def record_flight(seed: int = 3, warmup: int = 15):
     from pong_rl.analysis import scene
     from pong_rl.envs import make_env
     flags = {"clean": (False, False), "mask": (False, True), "fog": (True, False), "fog_mask": (True, True)}
-    envs = {v: make_env("ALE/Pong-v5", 0, False, "figure", use_fog=f, mask_enemy=m, frame_stack=1,
+    envs = {v: make_env("ALE/Pong-v5", use_fog=f, mask_enemy=m, frame_stack=1,
                         tap_clean_frame=True)() for v, (f, m) in flags.items()}
     seen = {v: env.reset(seed=seed)[0] for v, env in envs.items()}
     screens, balls, frames = [], [], {v: [] for v in VIEWS}

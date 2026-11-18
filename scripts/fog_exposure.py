@@ -151,7 +151,7 @@ def play(path: str, episodes: int, seed: int) -> dict:
     config = _checkpoint_config(checkpoint)
     arch = config["arch"]
     envs = gym.vector.SyncVectorEnv(
-        [make_env(config["env_id"], 0, False, "fog-exposure", use_fog=config["use_fog"],
+        [make_env(config["env_id"], use_fog=config["use_fog"],
                   mask_enemy=config["mask_enemy"], frame_stack=FRAME_STACK[arch], tap_clean_frame=True)],
         autoreset_mode=gym.vector.AutoresetMode.DISABLED,
     )

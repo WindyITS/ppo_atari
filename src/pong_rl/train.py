@@ -1,6 +1,14 @@
-# Adapted from CleanRL's ppo_atari.py and ppo_atari_lstm.py:
-# https://docs.cleanrl.dev/rl-algorithms/ppo/#ppo_ataripy
-# https://docs.cleanrl.dev/rl-algorithms/ppo/#ppo_atari_lstmpy
+"""PPO training of one agent on one view (the pong-rl command): from scratch, or fine-tuned from a checkpoint.
+
+Adapted from CleanRL's ppo_atari.py and ppo_atari_lstm.py:
+https://docs.cleanrl.dev/rl-algorithms/ppo/#ppo_ataripy
+https://docs.cleanrl.dev/rl-algorithms/ppo/#ppo_atari_lstmpy
+
+Each run writes milestone checkpoints and final.pt to checkpoints/<kind>/<arch>/<run label>/seed_<n>/ and
+per-episode and per-update JSON lines (episodes_<launch time>.jsonl, updates_<launch time>.jsonl) to the
+same folder under logs/.
+"""
+
 import argparse
 import dataclasses
 import hashlib
@@ -20,29 +28,25 @@ import gymnasium as gym
 import numpy as np
 import torch
 import torch.optim as optim
-import wandb
 
 from pong_rl.envs import make_env
 from pong_rl.models import make_agent
 from pong_rl.rollouts import RolloutCollector
 from pong_rl.ppo import update_policy
-from pong_rl.metrics import Episode, EpisodeWindow
 
 gym.register_envs(ale_py)
 
 # Frames per observation: the CNN sees motion through stacking, the recurrent agents through memory
-FRAME_STACK = {"cnn": 4, "lstm": 1, "attn_lstm": 1, "attn_lstm_wide": 1}
+FRAME_STACK = {"cnn": 4, "lstm": 1, "attn_lstm_wide": 1}
 # Default initial Adam learning rate per architecture (annealed over the run; --learning-rate overrides it).
-# All agents keep the 1e-3 the first sweep was trained with (attn_lstm_wide too, so it differs from
-# attn_lstm only in size).
-LEARNING_RATE = {"cnn": 1e-3, "lstm": 1e-3, "attn_lstm": 1e-3, "attn_lstm_wide": 1e-3}
+# Every agent uses the same 1e-3.
+LEARNING_RATE = {"cnn": 1e-3, "lstm": 1e-3, "attn_lstm_wide": 1e-3}
 # Milestones in aggregate environment steps. A from-scratch run saves its untrained weights at 0;
 # a fine-tuning run saves its starting (parent) weights and then every later milestone.
-CHECKPOINT_STEPS = (0, 1_000_000, 2_000_000, 3_000_000, 4_000_000, 5_000_000, 7_500_000, 10_000_000, 11_000_000, 12_000_000, 13_000_000, 14_000_000, 15_000_000)
+CHECKPOINT_STEPS = (0, 1_000_000, 2_000_000, 3_000_000, 4_000_000, 5_000_000, 7_500_000, 10_000_000,
+                    11_000_000, 12_000_000, 13_000_000, 14_000_000, 15_000_000)
 # Extra milestones for runs that go past 15M steps (e.g. a fine-tune with a 15M budget ends at 25M).
 LONG_RUN_CHECKPOINT_STEPS = (17_500_000, 20_000_000, 22_500_000, 25_000_000, 30_000_000)
-# Top-level agent modules --reinit may reset to fresh (seeded) weights when fine-tuning.
-REINIT_MODULES = ("network", "encoder", "lstm", "actor", "critic", "keys", "values", "query", "readout_mlp")
 CONDITION_LABELS = {(False, False): "clean", (False, True): "mask", (True, False): "fog", (True, True): "fog_mask"}
 
 
@@ -69,22 +73,15 @@ def checkpoint_filename(step: int) -> str:
 
 @dataclass
 class Args:
-    exp_name: str = "ppo_pong"
     seed: int = 1
     torch_deterministic: bool = True
     cuda: bool = True
-    track: bool = True
-    wandb_project_name: str = "pong-rl"
-    wandb_entity: str | None = None
-    capture_video: bool = False
     save_model: bool = True
-    report_window_steps: int = 500_000
-    init_from: str | None = None
+    init_from: str | None = None  # checkpoint to fine-tune from (the curriculum's clean 10M model)
     run_tag: str | None = None  # appended to the run folder name, so a variant never shares files with a run
-    reinit: tuple[str, ...] = ()  # modules of the parent re-initialised before fine-tuning
     resume: str | None = None  # milestone checkpoint of an interrupted run to continue in the same folder
 
-    # Algorithm specific arguments
+    # Environment and PPO hyperparameters (the defaults are the paper's)
     env_id: str = "ALE/Pong-v5"
     arch: str = "cnn"
     use_fog: bool = False
@@ -104,9 +101,7 @@ class Args:
     ent_coef: float = 0.02
     vf_coef: float = 0.5
     max_grad_norm: float = 0.5
-    target_kl: float | None = None
-    replay_checkpoint_threshold: int = 2048
-    parallel_envs: bool = False
+    replay_checkpoint_threshold: int = 2048  # see --replay-checkpoint-threshold
 
     def __post_init__(self):
         if self.learning_rate is None:
@@ -114,19 +109,18 @@ class Args:
 
 
 def parse_args() -> Args:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--exp-name", type=str, default="ppo_pong")
+    parser = argparse.ArgumentParser(description="Train a PPO agent on Pong (one agent, one view, one seed).")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
         "--arch",
         choices=list(FRAME_STACK),
         default="cnn",
         help="cnn: Nature CNN on 4 stacked frames; lstm: Nature CNN + LSTM on 1 frame per step; "
-             "attn_lstm: LSTM reading the CNN's 7x7 feature map through spatial attention, 1 frame per step; "
-             "attn_lstm_wide: attn_lstm with 8 wider heads and a 512-unit layer after the readout (lstm-sized)",
+             "attn_lstm_wide: LSTM reading the CNN's 7x7 feature map through 8 spatial attention heads, "
+             "1 frame per step",
     )
-    parser.add_argument("--use-fog", action="store_true", help="Enable FogWrapper on agent half")
-    parser.add_argument("--mask-enemy", action="store_true", help="Enable EnemyMaskWrapper on enemy paddle")
+    parser.add_argument("--use-fog", action="store_true", help="fog over the agent's half of the court (FogWrapper)")
+    parser.add_argument("--mask-enemy", action="store_true", help="hide the enemy paddle (EnemyMaskWrapper)")
     parser.add_argument("--total-timesteps", type=int, default=15_000_000,
                         help="target aggregate environment step; a fine-tune continues its parent's step count")
     parser.add_argument("--init-from", type=str, default=None,
@@ -134,14 +128,11 @@ def parse_args() -> Args:
     parser.add_argument("--run-tag", type=str, default=None,
                         help="suffix for the run folder (letters, digits, '.', '-', '_'), e.g. a 15M-budget "
                              "fine-tune: finetune/lstm/clean_10.0M_to_fog_mask__ft15M/seed_1")
-    parser.add_argument("--reinit", nargs="+", choices=REINIT_MODULES, default=(),
-                        help="with --init-from: re-initialise these top-level modules (fresh weights seeded by "
-                             "--seed) and load the rest from the parent")
     parser.add_argument("--resume", type=str, default=None,
                         help="continue an interrupted run from one of its milestone checkpoints, in the same folder "
                              "and on the same learning-rate schedule; all other settings are read from the "
-                             "checkpoint (only --track/--no-track and --parallel-envs apply). Restores the Adam "
-                             "state when the checkpoint holds it, else starts a fresh Adam (recorded).")
+                             "checkpoint. Restores the Adam state when the checkpoint holds it, else starts a fresh "
+                             "Adam (recorded).")
     parser.add_argument("--learning-rate", type=float, default=None,
                         help="initial Adam learning rate, annealed over the run; default depends on --arch: "
                              + ", ".join(f"{arch} {lr:g}" for arch, lr in LEARNING_RATE.items()))
@@ -151,24 +142,16 @@ def parse_args() -> Args:
     parser.add_argument("--update-epochs", type=int, default=Args.update_epochs, help="PPO epochs per batch")
     parser.add_argument("--num-minibatches", type=int, default=Args.num_minibatches,
                         help="minibatches per epoch")
-    parser.add_argument("--target-kl", type=float, default=None,
-                        help="stop a batch's remaining epochs once an epoch's mean approx KL exceeds this")
-    parser.add_argument("--parallel-envs", action="store_true",
-                        help="run each game in its own CPU process")
     parser.add_argument("--num-envs", type=int, default=Args.num_envs, help="games played side by side")
     parser.add_argument("--replay-checkpoint-threshold", type=int, default=2048,
-                        help="retain replay activations up to this many padded steps; 0 always recomputes")
-    parser.add_argument("--track", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--wandb-project-name", type=str, default="pong-rl")
-    parser.add_argument("--wandb-entity", type=str, default=None)
-    parser.add_argument("--capture-video", action="store_true")
+                        help="recurrent agents: keep the PPO replay's activations for up to this many padded "
+                             "steps, recompute them in the backward pass above it (same result, less "
+                             "accelerator memory); 0 always recomputes")
     parser.add_argument("--save-model", action=argparse.BooleanOptionalAction, default=True)
-    parser.add_argument("--report-window-steps", type=int, default=500_000,
-                        help="aggregate environment-step window for episodes ending in (step-window, step]")
     parsed = parser.parse_args()
     if parsed.resume is not None:
-        return resume_args(parsed.resume, track=parsed.track, parallel_envs=parsed.parallel_envs)
-    for name in ("report_window_steps", "num_envs", "total_timesteps"):
+        return resume_args(parsed.resume)
+    for name in ("num_envs", "total_timesteps"):
         if getattr(parsed, name) <= 0:
             parser.error(f"--{name.replace('_', '-')} must be positive")
 
@@ -179,50 +162,38 @@ def parse_args() -> Args:
     for name in ("update_epochs", "num_minibatches", "num_steps"):
         if getattr(parsed, name) <= 0:
             parser.error(f"--{name.replace('_', '-')} must be positive")
-    if parsed.target_kl is not None and (not np.isfinite(parsed.target_kl) or parsed.target_kl <= 0):
-        parser.error("--target-kl must be finite and positive")
     if parsed.replay_checkpoint_threshold < 0:
         parser.error("--replay-checkpoint-threshold must be nonnegative")
     if parsed.run_tag is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+", parsed.run_tag):
         parser.error("--run-tag may only contain letters, digits, '.', '-' and '_'")
-    if parsed.reinit and parsed.init_from is None:
-        parser.error("--reinit needs --init-from")
 
     return Args(
-        exp_name=parsed.exp_name,
         seed=parsed.seed,
         learning_rate=parsed.learning_rate,
         ent_coef=parsed.ent_coef,
         num_steps=parsed.num_steps,
         update_epochs=parsed.update_epochs,
         num_minibatches=parsed.num_minibatches,
-        target_kl=parsed.target_kl,
         replay_checkpoint_threshold=parsed.replay_checkpoint_threshold,
-        parallel_envs=parsed.parallel_envs,
         arch=parsed.arch,
         use_fog=parsed.use_fog,
         mask_enemy=parsed.mask_enemy,
         total_timesteps=parsed.total_timesteps,
         num_envs=parsed.num_envs,
-        track=parsed.track,
-        wandb_project_name=parsed.wandb_project_name,
-        wandb_entity=parsed.wandb_entity,
-        capture_video=parsed.capture_video,
         save_model=parsed.save_model,
-        report_window_steps=parsed.report_window_steps,
         init_from=parsed.init_from,
         run_tag=parsed.run_tag,
-        reinit=tuple(parsed.reinit),
     )
 
 
-def resume_args(path: str, **overrides) -> Args:
-    """The Args of the run a checkpoint belongs to, to continue it (--resume)."""
+def resume_args(path: str) -> Args:
+    """The Args of the run a checkpoint belongs to, to continue it (--resume).
+
+    Saved settings that Args no longer has are ignored."""
     saved = torch.load(path, map_location="cpu", weights_only=True)["args"]
     names = {field.name for field in dataclasses.fields(Args)}
     values = {key: value for key, value in saved.items() if key in names}
-    values["reinit"] = tuple(values.get("reinit") or ())
-    return Args(**{**values, **overrides, "resume": str(path)})
+    return Args(**{**values, "resume": str(path)})
 
 
 def load_resume(path: str, args: Args) -> dict:
@@ -250,9 +221,6 @@ def load_parent(path: str, arch: str) -> tuple[dict, dict]:
         raise ValueError(f"--arch {arch} does not match the parent checkpoint's architecture ({parent_arch})")
     if checkpoint.get("global_step") is None:
         raise ValueError("parent checkpoint does not record its global_step")
-    if "num_steps" not in parent_args or "rallies_per_update" in parent_args:
-        print(f"Warning: {path} was trained with rally-based batches, not fixed-length rollouts; "
-              "this fine-tune mixes collection schemes.")
     metadata = {
         "path": str(Path(path).resolve()),
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -288,7 +256,7 @@ def save_checkpoint(agent, args, run, global_step, updates, optimizer_steps, che
                         # Adam's moments, so an interrupted run can be resumed exactly (--resume)
                         **({"optimizer_state_dict": optimizer.state_dict()} if optimizer is not None else {}),
                         "resumed_from": run.get("resumed_from")}, stream)
-            # On disk before the rename, so a power cut cannot leave an empty or partial checkpoint behind it.
+            # On disk before the rename, so a crash cannot leave an empty or partial checkpoint behind it.
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -301,8 +269,6 @@ def save_checkpoint(agent, args, run, global_step, updates, optimizer_steps, che
         if temporary is not None:
             temporary.unlink(missing_ok=True)
     print(f"Saved model checkpoint to {path} (actual step={global_step}, milestone={checkpoint_step})")
-    if args.track:
-        wandb.save(str(path), policy="now")
 
 
 def main():
@@ -310,7 +276,7 @@ def main():
     torch.set_num_threads(1)
 
     args = parse_args()
-    for name in ("num_envs", "num_steps", "total_timesteps", "num_minibatches", "update_epochs", "report_window_steps"):
+    for name in ("num_envs", "num_steps", "total_timesteps", "num_minibatches", "update_epochs"):
         if getattr(args, name) <= 0:
             raise ValueError(f"{name} must be positive")
 
@@ -334,15 +300,12 @@ def main():
         # A fine-tune continues its parent's step count, so both kinds share one step axis. Its starting
         # weights are labelled by the parent's milestone (e.g. 10.0M), else by the parent's actual step.
         start_step = parent["global_step"] if parent else 0
-        initial_checkpoint = parent["checkpoint_step"] if parent and parent["checkpoint_step"] is not None else start_step
+        initial_checkpoint = (parent["checkpoint_step"] if parent and parent["checkpoint_step"] is not None
+                              else start_step)
         # The folder names the parent checkpoint, so fine-tunes from different parents never share files.
         run_label = f"{parent['condition_label']}_{step_label(initial_checkpoint)}_to_{label}" if parent else label
         if args.run_tag:
             run_label = f"{run_label}__{args.run_tag}"
-        if args.reinit:
-            if parent is None:
-                raise ValueError("reinit needs a parent checkpoint (init_from)")
-            parent["reinit"] = sorted(args.reinit)
         if start_step >= args.total_timesteps:
             raise ValueError(f"--total-timesteps ({args.total_timesteps}) must exceed the starting step ({start_step})")
         run = {"dir": f"{kind}/{args.arch}/{run_label}/seed_{args.seed}", "kind": kind,
@@ -352,28 +315,13 @@ def main():
     if args.save_model and (Path("checkpoints") / run["dir"] / "final.pt").exists():
         # Never overwrite a finished run's checkpoints: a variant needs its own --run-tag.
         raise ValueError(f"checkpoints/{run['dir']} already holds a finished run; choose a --run-tag")
-    tag = f"{kind}_{args.arch}_{run_label}"
+    tag = f"{kind}_{args.arch}_{run_label}"  # prefix of the console lines
     started = int(time.time())
-    run_name = f"{tag}__seed_{args.seed}__{started}"
-    episode_window = EpisodeWindow(args.report_window_steps, first_step)
     log_dir = Path("logs") / run["dir"]
     log_dir.mkdir(parents=True, exist_ok=True)
     episode_log_path = log_dir / f"episodes_{started}.jsonl"
     update_log_path = log_dir / f"updates_{started}.jsonl"  # per-update PPO diagnostics and timing
     print(f"Episode outcomes: {episode_log_path}")
-
-    if args.track:
-        wandb.init(
-            project=args.wandb_project_name,
-            entity=args.wandb_entity,
-            config={**vars(args), "kind": kind, "run": run["dir"], "start_step": start_step, "init_from": parent,
-                    "resumed_from": run.get("resumed_from")},
-            group=tag,
-            name=run_name,
-            save_code=True,
-        )
-        wandb.define_metric("global_step")
-        wandb.define_metric("*", step_metric="global_step")
 
     # Seeding (a resumed run draws fresh games and actions rather than replaying the run's first ones)
     seed = args.seed if resumed is None else (args.seed * 1_000_003 + first_step) % 2**31
@@ -388,41 +336,19 @@ def main():
         device = torch.device("mps")
     else:
         device = torch.device("cpu")
-    print(f"[{run_name}] Using device: {device}")
+    print(f"[{tag}|s{args.seed}] Using device: {device}")
 
-    # Env setup
-    from pong_rl.parallel_envs import ParallelEnvPool
-
-    envs = (ParallelEnvPool if args.parallel_envs else gym.vector.SyncVectorEnv)(
-        [
-            make_env(
-                args.env_id,
-                i,
-                args.capture_video,
-                run_name,
-                use_fog=args.use_fog,
-                mask_enemy=args.mask_enemy,
-                frame_stack=FRAME_STACK[args.arch],
-            )
-            for i in range(args.num_envs)
-        ],
-        **({} if args.parallel_envs else {"autoreset_mode": gym.vector.AutoresetMode.DISABLED}),
+    # The collector steps and resets each game itself, so the vector env must not reset games on its own.
+    envs = gym.vector.SyncVectorEnv(
+        [make_env(args.env_id, use_fog=args.use_fog, mask_enemy=args.mask_enemy, frame_stack=FRAME_STACK[args.arch])
+         for _ in range(args.num_envs)],
+        autoreset_mode=gym.vector.AutoresetMode.DISABLED,
     )
     assert isinstance(envs.single_action_space, gym.spaces.Discrete), "only discrete action space is supported"
     assert envs.single_observation_space.shape is not None
 
     agent = make_agent(args.arch, envs).to(device)
-    if parent_state is not None and args.reinit:
-        unknown = [name for name in args.reinit if not isinstance(getattr(agent, name, None), torch.nn.Module)
-                   or not any(True for _ in getattr(agent, name).parameters())]
-        if unknown:
-            raise ValueError(f"--reinit: {args.arch} has no module {', '.join(unknown)}")
-        # The agent was just built after seeding, so the skipped modules keep fresh, seeded weights.
-        kept = {key: value for key, value in parent_state.items() if key.split(".")[0] not in args.reinit}
-        missing, unexpected = agent.load_state_dict(kept, strict=False)
-        if unexpected or any(key.split(".")[0] not in args.reinit for key in missing):
-            raise ValueError("parent checkpoint does not match the agent outside the re-initialised modules")
-    elif parent_state is not None:
+    if parent_state is not None:
         agent.load_state_dict(parent_state, strict=True)
     if resumed is not None:
         agent.load_state_dict(resumed["model_state_dict"], strict=True)
@@ -433,19 +359,12 @@ def main():
         print(f"Warning: {args.resume} holds no optimizer state; resuming with a fresh Adam")
 
     def on_episode(episode):
-        episode_window.add(episode)
         with open(episode_log_path, "a", encoding="utf-8") as stream:
             stream.write(json.dumps({"arch": args.arch, "seed": args.seed, "condition": condition,
                                      "run": run["dir"], **episode.to_dict()}, allow_nan=False) + "\n")
         print(f"[{tag}|s{args.seed}] step={episode.global_step}, return={episode.episode_return}, "
               f"length={episode.episode_length}, outcome={episode.outcome}, "
               f"terminated={int(episode.terminated)}, truncated={int(episode.truncated)}")
-        if args.track:
-            wandb.log({"charts/episodic_return": episode.episode_return,
-                       "charts/episodic_length": episode.episode_length,
-                       "charts/episode_terminated": int(episode.terminated),
-                       "charts/episode_truncated": int(episode.truncated),
-                       "charts/episode_outcome": episode.outcome, "global_step": episode.global_step})
 
     start_time = time.time()
     iteration = int(resumed["updates"]) if resumed is not None else 0
@@ -482,7 +401,6 @@ def main():
                                     optimizer_steps, checkpoint_step=next_checkpoint, optimizer=optimizer)
                 next_checkpoint = next(pending_checkpoints, None)
             sps = int((global_step - first_step) / (time.time() - start_time))
-            window_metrics = episode_window.metrics(global_step)
             print(f"[{tag}|s{args.seed}] update={iteration}, step={global_step}/{args.total_timesteps}, "
                   f"batch_steps={batch.steps}, points={batch.points}, "
                   f"ended_games={batch.ended_games}, SPS={sps}, "
@@ -498,28 +416,11 @@ def main():
                                          # Strict JSON: e.g. explained variance is NaN for constant returns.
                                          **{key: value if math.isfinite(value) else None
                                             for key, value in losses.items()}}, allow_nan=False) + "\n")
-            if args.track:
-                wandb.log({**losses,
-                           "charts/learning_rate": optimizer.param_groups[0]["lr"],
-                           "charts/SPS": sps, "global_step": global_step,
-                           "timing/collection_seconds": collection_seconds,
-                           "timing/update_seconds": update_seconds,
-                           "charts/steps_since_start": global_step - start_step,
-                           "charts/updates": iteration, "charts/optimizer_steps": optimizer_steps,
-                           "charts/batch/steps": batch.steps,
-                           "charts/batch/points": batch.points,
-                           "charts/batch/sequences": len(batch.sequences),
-                           "charts/batch/ended_games": batch.ended_games,
-                           "charts/budget_overshoot_steps": max(0, global_step - args.total_timesteps),
-                           **{f"charts/window/{key}": value for key, value in window_metrics.items()}})
     finally:
         envs.close()
 
     if args.save_model:
         save_checkpoint(agent, args, run, global_step, iteration, optimizer_steps, optimizer=optimizer)
-
-    if args.track:
-        wandb.finish()
 
 
 if __name__ == "__main__":

@@ -58,7 +58,7 @@ class SceneTests(unittest.TestCase):
 
 class SnapshotTests(unittest.TestCase):
     def test_restore_replays_observations_rewards_and_clean_frames_exactly(self):
-        env = make_env("ALE/Pong-v5", 0, False, "test", use_fog=True, mask_enemy=True, frame_stack=4,
+        env = make_env("ALE/Pong-v5", use_fog=True, mask_enemy=True, frame_stack=4,
                        tap_clean_frame=True)()
         rng = np.random.default_rng(0)
         env.reset(seed=3)
@@ -93,7 +93,7 @@ class PlayerTests(unittest.TestCase):
         torch.set_num_threads(1)
 
     def test_player_reproduces_the_frozen_evaluation_games(self):
-        for arch in ("cnn", "lstm", "attn_lstm"):
+        for arch in ("cnn", "lstm", "attn_lstm_wide"):
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as folder:
                 path = make_checkpoint(Path(folder, "model.pt"), arch)
                 report = evaluate_checkpoint(path, episodes=1, seed=10_000, quiet=True)
@@ -106,7 +106,7 @@ class PlayerTests(unittest.TestCase):
                 self.assertEqual(player.episode_return, report["episodes"][0]["episode_return"])
                 self.assertEqual(len(steps), report["episodes"][0]["episode_length"])
                 self.assertEqual(steps[0].probs.shape, (6,))
-                keys = {"cnn": {"features"}, "lstm": {"features", "h", "c"}, "attn_lstm": {"attention", "h", "c"}}
+                keys = {"cnn": {"features"}, "lstm": {"features", "h", "c"}, "attn_lstm_wide": {"attention", "h", "c"}}
                 self.assertEqual(set(steps[0].internals), keys[arch])
 
     def test_saved_moments_replay_identically_and_wipes_change_memory(self):
@@ -173,7 +173,7 @@ class BatchTests(unittest.TestCase):
 class AttentionBlockTests(unittest.TestCase):
     def test_blocked_cells_get_no_attention_and_none_changes_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
-            player = Player(make_checkpoint(Path(folder, "model.pt"), "attn_lstm"))
+            player = Player(make_checkpoint(Path(folder, "model.pt"), "attn_lstm_wide"))
             player.reset(10_000)
             for _ in range(30):
                 player.step()
@@ -189,7 +189,7 @@ class AttentionBlockTests(unittest.TestCase):
             player.close()
             cnn = Player(make_checkpoint(Path(folder, "cnn.pt"), "cnn"))
             cnn.reset(10_000)
-            with self.assertRaisesRegex(ValueError, "attn_lstm"):
+            with self.assertRaisesRegex(ValueError, "attn_lstm_wide"):
                 cnn.step(blocked=blocked)
             cnn.close()
 
@@ -206,13 +206,13 @@ class AttentionBlockScriptTests(unittest.TestCase):
         self.assertFalse((block.block_around(3, 4) & block.block_around(block.sham_row(3), 4)).any())
         record = load_script("record_rollouts")
         with tempfile.TemporaryDirectory() as folder:
-            run = Path(folder, "checkpoints", "finetune", "attn_lstm", "clean_10.0M_to_fog_mask", "seed_1")
+            run = Path(folder, "checkpoints", "finetune", "attn_lstm_wide", "clean_10.0M_to_fog_mask", "seed_1")
             run.mkdir(parents=True)
-            path = make_checkpoint(run / "final.pt", "attn_lstm", use_fog=True, mask_enemy=True)
+            path = make_checkpoint(run / "final.pt", "attn_lstm_wide", use_fog=True, mask_enemy=True)
             recorded = record.record(str(path), 2, 10_000, saliency_every=0)
             rollouts = Path(folder, "rollouts")
             rollouts.mkdir()
-            stem = rollouts / "finetune__attn_lstm__clean_10.0M_to_fog_mask__seed_1__final"
+            stem = rollouts / "finetune__attn_lstm_wide__clean_10.0M_to_fog_mask__seed_1__final"
             np.savez_compressed(f"{stem}.npz", **recorded["arrays"])
             Path(f"{stem}.json").write_text(json.dumps(recorded["meta"]))
             self.assertEqual(block.recording_for(path, rollouts), Path(f"{stem}.npz"))
@@ -246,7 +246,7 @@ class RandomControlTests(unittest.TestCase):
             # the recorded model itself: step for step its memory must equal the recorded one (alignment check)
             np.testing.assert_array_equal(memory[:, :128], recorded["arrays"]["h"])
             np.testing.assert_array_equal(memory[:, 128:], recorded["arrays"]["c"])
-            attn = make_checkpoint(Path(folder, "attn.pt"), "attn_lstm", use_fog=True, mask_enemy=True)
+            attn = make_checkpoint(Path(folder, "attn.pt"), "attn_lstm_wide", use_fog=True, mask_enemy=True)
             attn_recorded = record.record(str(attn), 1, 10_000, saliency_every=0)
             attn_stem = Path(folder, "attn_rec")
             np.savez_compressed(f"{attn_stem}.npz", **attn_recorded["arrays"])

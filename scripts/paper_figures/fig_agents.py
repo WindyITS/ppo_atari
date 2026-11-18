@@ -17,7 +17,7 @@ import numpy as np  # noqa: E402
 from matplotlib.colors import to_rgba  # noqa: E402
 from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
 
-from pong_rl.models import (CONV_GRID, LSTM_HIDDEN_SIZE, WIDE_ATTENTION_HEADS, WIDE_READOUT_SIZE,  # noqa: E402
+from pong_rl.models import (CONV_GRID, LSTM_HIDDEN_SIZE, ATTENTION_HEADS, READOUT_SIZE,  # noqa: E402
                             make_agent)
 from pong_rl.train import FRAME_STACK  # noqa: E402
 
@@ -161,10 +161,10 @@ def main():
         # Attention agent.
         conv_map(ax, y, colour)
         arrow(ax, right("conv"), X["map"][0] - 0.105, y)
-        box(ax, "attn", y, f"{WIDE_ATTENTION_HEADS} heads\nkeys, values\nsoftmax over 49", colour, fontsize=6.5,
+        box(ax, "attn", y, f"{ATTENTION_HEADS} heads\nkeys, values\nsoftmax over 49", colour, fontsize=6.5,
             h=ATTN_H)
         arrow(ax, X["map"][0] + 0.105, left("attn"), y)
-        box(ax, "fc", y, f"FC\n{WIDE_READOUT_SIZE}", colour)
+        box(ax, "fc", y, f"FC\n{READOUT_SIZE}", colour)
         arrow(ax, right("attn"), left("fc"), y)
         box(ax, "lstm", y, f"LSTM\n{LSTM_HIDDEN_SIZE}", colour, memory=True)
         arrow(ax, right("fc"), left("lstm"), y)

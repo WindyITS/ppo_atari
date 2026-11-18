@@ -1,3 +1,9 @@
+"""The three actor-critic agents, by their --arch name:
+  cnn             Agent: Nature CNN on 4 stacked frames, no memory
+  lstm            LSTMAgent: Nature CNN on 1 frame, then an LSTM
+  attn_lstm_wide  AttentionLSTMAgent: the CNN's 7x7 feature map read through spatial attention by an LSTM
+"""
+
 import math
 
 import gymnasium as gym
@@ -8,17 +14,13 @@ import torch.nn.functional as F
 from torch.distributions.categorical import Categorical
 
 LSTM_HIDDEN_SIZE = 128
-# Attention + LSTM: a few heads, each reading the 7x7 conv map with its own query.
-ATTENTION_HEADS = 2
-ATTENTION_KEY_SIZE = 32
-ATTENTION_VALUE_SIZE = 64
-# Wide attention + LSTM (attn_lstm_wide): the same agent with more attention capacity (heads, key and value
-# sizes, ReLU values) and a 512-unit ReLU layer between the attention readout and the LSTM, sized so its
-# parameter count is within 1.5% of the lstm agent's while the memory (LSTM_HIDDEN_SIZE) stays the same.
-WIDE_ATTENTION_HEADS = 8
-WIDE_ATTENTION_KEY_SIZE = 64
-WIDE_ATTENTION_VALUE_SIZE = 320
-WIDE_READOUT_SIZE = 512
+# Attention + LSTM: heads that each read the 7x7 conv map with their own query, ReLU values, and a ReLU layer
+# between the read-out and the LSTM. Sized so the agent has about as many parameters as the lstm agent
+# (within 1.5%) with the same memory (LSTM_HIDDEN_SIZE).
+ATTENTION_HEADS = 8
+ATTENTION_KEY_SIZE = 64
+ATTENTION_VALUE_SIZE = 320
+READOUT_SIZE = 512
 CONV_GRID = 7  # the Nature CNN's last conv layer outputs a 7x7 map for 84x84 inputs
 CONV_CHANNELS = 64
 FEATURES = 512  # latent size every encoder hands to the heads or the LSTM
@@ -180,32 +182,31 @@ class LSTMAgent(RecurrentAgent):
 
 
 class AttentionLSTMAgent(RecurrentAgent):
-    """Nature CNN convolutions on a single frame, read through spatial attention by an LSTM.
+    """Nature CNN convolutions on a single frame, read through spatial attention by an LSTM (attn_lstm_wide).
 
     Simplified from Mott et al. (2019), "Towards Interpretable Reinforcement Learning Using
     Attention Augmented Agents". Each step:
       1. The convolutions turn the frame into a 7x7 map of 64 features (49 cells); two fixed
          channels add each cell's x and y position in [-1, 1].
-      2. Every cell gives a key and a value per head.
+      2. Every cell gives a key (64-d) and a ReLU value (320-d) per head, 8 heads.
       3. Each head's query comes from the previous hidden state h(t-1): memory decides where to look.
       4. Softmax over the 49 scores q . k / sqrt(key size) gives the attention weights. q and k are
          layer-normalised per head first (no learned scale), so the scores are not near zero at
          initialisation; without this the weights stay uniform and the agent cannot learn where to look.
-      5. The weighted sums of values, concatenated over heads (the readout), are the LSTM's only input,
-         optionally through one ReLU layer of readout_size units (readout_mlp; attn_lstm_wide). Such a
-         layer needs nonlinear values (relu_values): otherwise values, the attention average and the layer's
-         linear map compose into a single linear map of each head's 66-d attended cell, and most of their
-         parameters add no capacity.
+      5. The weighted sums of values, concatenated over heads (the read-out), go through one 512-unit ReLU
+         layer (readout_mlp) into the LSTM, their only path to memory. The values are nonlinear on purpose:
+         with linear values, the values, the attention average and that layer's linear map would compose into
+         a single linear map of each head's 66-d attended cell, and most of their parameters would add no
+         capacity.
     get_states_and_attention also returns the weights, shaped (T * batch, heads, 49), cells in
     row-major order (row = y, column = x). Its optional `blocked` (bool, (T * batch, 49)) removes cells from
     every head's softmax (an analysis intervention: the agent cannot look there); None changes nothing.
     """
 
-    def __init__(self, envs: gym.vector.VectorEnv, heads: int = ATTENTION_HEADS,
-                 key_size: int = ATTENTION_KEY_SIZE, value_size: int = ATTENTION_VALUE_SIZE,
-                 readout_size: int | None = None, relu_values: bool = False):
+    def __init__(self, envs: gym.vector.VectorEnv):
         super().__init__()
         assert envs.single_observation_space.shape is not None
+        heads, key_size, value_size = ATTENTION_HEADS, ATTENTION_KEY_SIZE, ATTENTION_VALUE_SIZE
         self.heads, self.key_size, self.value_size = heads, key_size, value_size
         self.encoder = nn.Sequential(*nature_convs(envs.single_observation_space.shape[0]))
         ys, xs = torch.meshgrid(torch.linspace(-1, 1, CONV_GRID), torch.linspace(-1, 1, CONV_GRID), indexing="ij")
@@ -213,16 +214,12 @@ class AttentionLSTMAgent(RecurrentAgent):
         self.register_buffer("positions", torch.stack((xs, ys), dim=-1).reshape(CONV_GRID * CONV_GRID, 2),
                              persistent=False)
         cell_size = CONV_CHANNELS + 2
+        # Module names (keys, values.0, query, readout_mlp.0, lstm) are part of saved checkpoints; keep them stable.
         self.keys = layer_init(nn.Linear(cell_size, heads * key_size), std=1.0)
-        # Per-cell values: linear (attn_lstm; checkpoint names values.weight/bias) or a ReLU embedding
-        # (values.0.*), which makes the readout a nonlinear summary of the cells.
-        self.values: nn.Module = layer_init(nn.Linear(cell_size, heads * value_size), std=1.0) if not relu_values \
-            else nn.Sequential(layer_init(nn.Linear(cell_size, heads * value_size)), nn.ReLU())
+        self.values = nn.Sequential(layer_init(nn.Linear(cell_size, heads * value_size)), nn.ReLU())
         self.query = layer_init(nn.Linear(LSTM_HIDDEN_SIZE, heads * key_size), std=1.0)
-        # No parameters without readout_size, so attn_lstm checkpoints keep their weight names.
-        self.readout_mlp: nn.Module = nn.Identity() if readout_size is None else nn.Sequential(
-            layer_init(nn.Linear(heads * value_size, readout_size)), nn.ReLU())
-        self.lstm = nn.LSTM(heads * value_size if readout_size is None else readout_size, LSTM_HIDDEN_SIZE)
+        self.readout_mlp = nn.Sequential(layer_init(nn.Linear(heads * value_size, READOUT_SIZE)), nn.ReLU())
+        self.lstm = nn.LSTM(READOUT_SIZE, LSTM_HIDDEN_SIZE)
         init_lstm(self.lstm)
         # The time loop calls torch.lstm_cell with these weights: one layer, biases, no projection.
         assert self.lstm.num_layers == 1 and self.lstm.bias and self.lstm.proj_size == 0
@@ -277,22 +274,9 @@ class AttentionLSTMAgent(RecurrentAgent):
         return hidden, lstm_state
 
 
-class WideAttentionLSTMAgent(AttentionLSTMAgent):
-    """attn_lstm with more attention capacity (8 heads, larger keys, 320-unit ReLU values) and a 512-unit ReLU
-    layer after the readout (attn_lstm_wide).
-
-    A size control: about as many parameters as the lstm agent (attn_lstm has about 9x fewer, as it has no
-    3136 -> 512 dense layer), with the same 128-unit memory, so a difference from attn_lstm is not a matter
-    of parameter count alone.
-    """
-
-    def __init__(self, envs: gym.vector.VectorEnv):
-        super().__init__(envs, heads=WIDE_ATTENTION_HEADS, key_size=WIDE_ATTENTION_KEY_SIZE,
-                         value_size=WIDE_ATTENTION_VALUE_SIZE, readout_size=WIDE_READOUT_SIZE, relu_values=True)
-
-
-AGENTS = {"cnn": Agent, "lstm": LSTMAgent, "attn_lstm": AttentionLSTMAgent,
-          "attn_lstm_wide": WideAttentionLSTMAgent}
+# Architecture names as they appear in --arch, checkpoints and result files. attn_lstm_wide is the name the
+# attention agent was trained and evaluated under, kept so that every saved checkpoint and result matches.
+AGENTS = {"cnn": Agent, "lstm": LSTMAgent, "attn_lstm_wide": AttentionLSTMAgent}
 
 
 def make_agent(arch: str, envs: gym.vector.VectorEnv) -> nn.Module:

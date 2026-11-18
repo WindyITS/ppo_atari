@@ -1,120 +1,149 @@
 #!/usr/bin/env bash
-# Two-stage sweep (needs bash >= 4.3 for `wait -n`).
-#   Stage 1, scratch:  every architecture x condition x seed, trained from scratch to TIMESTEPS.
-#   Stage 2, finetune: each completed clean scratch run's 10M checkpoint, fine-tuned on mask, fog and
-#                      fog_mask up to the same TIMESTEPS (the step count continues from the parent).
+# Trains every model of the paper with the paper's settings (pong-rl defaults). Run from the repository root;
+# needs bash >= 4.3 (for `wait -n`) and uv.
+#   scratch     3 agents x 4 views x 3 seeds = 36 runs: 15M steps from random weights
+#               -> checkpoints/scratch/<arch>/<view>/seed_<n>/
+#   curriculum  3 agents x {mask, fog, fog_mask} x 3 seeds = 27 runs: the clean scratch run's step_10.0M.pt
+#               trained 5M more steps on the view (up to 15M; fresh Adam, learning rate annealed over the 5M)
+#               -> checkpoints/finetune/<arch>/clean_10.0M_to_<view>/seed_<n>/
+#   controls    cnn and lstm x 3 seeds = 6 runs: the same curriculum on fog_mask with a 15M-step budget
+#               (up to 25M), "curric. 15M" in the appendix
+#               -> checkpoints/finetune/<arch>/clean_10.0M_to_fog_mask__ft15M/seed_<n>/
+# The 63 models of the paper are the scratch and curriculum runs' final.pt. Each stage finishes before the next
+# starts, since the curriculum and the controls start from the clean scratch runs.
+# Every run logs to logs/<its checkpoint folder>/: train.log (console) and the episodes_*.jsonl and
+# updates_*.jsonl written by training.
+#
 # Usage:
-#   bash run_all.sh                           # both stages; ARCHS="cnn lstm attn_lstm", SEEDS="1 2 3"
-#   STAGES=scratch bash run_all.sh            # only stage 1 (or STAGES=finetune)
-#   ARCHS=lstm SEEDS="1" bash run_all.sh      # a subset
-#   MAX_PARALLEL=6 bash run_all.sh            # at most 6 simultaneous jobs (default 8)
-# Runs whose final.pt already exists are skipped, so rerunning the script resumes an interrupted sweep.
-# An unfinished run's folders are moved to <folder>.aborted_<time> before it is restarted.
-# Layout: checkpoints/<stage>/<arch>/<condition>/seed_<n>/ and the same folders under logs/,
-#         where a fine-tune's condition names its parent, e.g. finetune/lstm/clean_10.0M_to_fog/seed_1.
+#   bash run_all.sh                          # all three stages
+#   STAGES=scratch bash run_all.sh           # some stages only (scratch, curriculum, controls)
+#   ARCHS=lstm SEEDS="1" bash run_all.sh     # a subset of agents and seeds
+#   MAX_PARALLEL=4 bash run_all.sh           # at most 4 runs at a time (default 6)
+#   DRY_RUN=1 bash run_all.sh                # list the runs without starting them
+# Rerunning the script skips finished runs (final.pt exists) and resumes interrupted ones from their newest
+# readable milestone with pong-rl --resume (same folder, same learning-rate schedule). Training refuses to
+# start in a folder that already holds final.pt, so a finished run is never overwritten.
 
 set -euo pipefail
 
-export OMP_NUM_THREADS=1
-export MKL_NUM_THREADS=1
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+# Less GPU memory for the recurrent agents, same results: an allocator that does not fragment, and every
+# PPO replay chunk recomputed in the backward pass (--replay-checkpoint-threshold 0; recomputation is exact).
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+REPLAY_THRESHOLD=0
 
-read -r -a ARCHS <<< "${ARCHS:-cnn lstm attn_lstm}"
+read -r -a ARCHS <<< "${ARCHS:-cnn lstm attn_lstm_wide}"
 read -r -a SEEDS <<< "${SEEDS:-1 2 3}"
-read -r -a STAGES <<< "${STAGES:-scratch finetune}"
-MAX_PARALLEL="${MAX_PARALLEL:-8}"
-TIMESTEPS="${TIMESTEPS:-15000000}"
-PARENT_CHECKPOINT="${PARENT_CHECKPOINT:-step_10.0M.pt}"
-PARENT_LABEL="${PARENT_CHECKPOINT#step_}"
-PARENT_LABEL="${PARENT_LABEL%.pt}"
+read -r -a STAGES <<< "${STAGES:-scratch curriculum controls}"
+MAX_PARALLEL="${MAX_PARALLEL:-6}"
+DRY_RUN="${DRY_RUN:-0}"
+PARENT="step_10.0M.pt"  # the clean scratch milestone every curriculum and control run starts from
+
+declare -A VIEW_FLAGS=([clean]="" [mask]="--mask-enemy" [fog]="--use-fog" [fog_mask]="--use-fog --mask-enemy")
 
 for stage in "${STAGES[@]}"; do
-  if [[ "${stage}" != scratch && "${stage}" != finetune ]]; then
-    echo "Unknown stage '${stage}' (use scratch and/or finetune)" >&2
+  if [[ "${stage}" != scratch && "${stage}" != curriculum && "${stage}" != controls ]]; then
+    echo "Unknown stage '${stage}' (use scratch, curriculum and/or controls)" >&2
     exit 2
   fi
 done
 
-CONDITIONS=(clean mask fog fog_mask)
-declare -A FLAGS=([clean]="" [mask]="--mask-enemy" [fog]="--use-fog" [fog_mask]="--use-fog --mask-enemy")
-
-running=0
-launched=0
-skipped=0
+pids=()
 failed=0
 
-# launch <run folder> <pong-rl arguments...>
-launch() {
-  local run="$1"
-  shift
-  if [[ -f "checkpoints/${run}/final.pt" ]]; then
-    echo "Skipping ${run} (final.pt exists)"
-    skipped=$((skipped + 1))
-    return
-  fi
-  local folder
-  for folder in "checkpoints/${run}" "logs/${run}"; do
-    if [[ -e "${folder}" ]]; then
-      mv "${folder}" "${folder}.aborted_$(date +%Y%m%d_%H%M%S)"
-      echo "Moved unfinished ${folder} aside"
-    fi
-  done
-  mkdir -p "logs/${run}"
-  echo "Launching ${run} ..."
-  uv run pong-rl "$@" --total-timesteps "${TIMESTEPS}" > "logs/${run}/train.log" 2>&1 &
-  running=$((running + 1))
-  launched=$((launched + 1))
-  if (( running >= MAX_PARALLEL )); then
-    wait -n || failed=$((failed + 1))
-    running=$((running - 1))
-  fi
+loads() {  # loads <checkpoint>: true if torch can read it (a crash may leave a damaged file behind)
+  uv run python -c "import sys, torch; torch.load(sys.argv[1], map_location='cpu', weights_only=True)" "$1" \
+    > /dev/null 2>&1
 }
 
-finish_stage() {
-  while (( running > 0 )); do
-    wait -n || failed=$((failed + 1))
-    running=$((running - 1))
+launch() {  # launch <run folder> <pong-rl arguments...>
+  local run="$1"
+  shift
+  local args=("$@")
+  if [[ -f "checkpoints/${run}/final.pt" ]]; then
+    echo "Skipping ${run} (finished)"
+    return
+  fi
+  if [[ -e "checkpoints/${run}" ]]; then
+    # Interrupted: continue from the newest milestone that loads.
+    local latest="" candidate
+    for candidate in $(ls -r "checkpoints/${run}"/step_*.pt 2> /dev/null || true); do
+      if loads "${candidate}"; then latest="${candidate}"; break; fi
+      echo "Unreadable ${candidate}; trying an earlier milestone" >&2
+    done
+    if [[ -z "${latest}" ]]; then
+      echo "No milestone to resume ${run} from; inspect it by hand" >&2
+      failed=$((failed + 1))
+      return
+    fi
+    args=(--resume "${latest}")
+  fi
+  if [[ "${DRY_RUN}" == 1 ]]; then
+    echo "Would run ${run}: pong-rl ${args[*]}"
+    return
+  fi
+  while (( $(jobs -rp | wc -l) >= MAX_PARALLEL )); do
+    wait -n || true  # only frees a slot; exit statuses are collected by finish_stage
   done
+  mkdir -p "logs/${run}"
+  echo "Starting ${run} at $(date '+%F %T')"
+  echo "=== $(date '+%F %T'): pong-rl ${args[*]} ===" >> "logs/${run}/train.log"
+  uv run pong-rl "${args[@]}" >> "logs/${run}/train.log" 2>&1 &
+  pids+=($!)
+}
+
+needs_parent() {  # needs_parent <run folder> <parent checkpoint>: false (and counted) if the parent is missing
+  if [[ "${DRY_RUN}" == 1 || -f "checkpoints/$1/final.pt" || -f "$2" ]]; then return 0; fi
+  echo "Cannot start $1: its parent $2 is missing (run the scratch stage first)" >&2
+  failed=$((failed + 1))
+  return 1
+}
+
+finish_stage() {  # wait for every run of the stage and count the failures
+  local pid
+  for pid in "${pids[@]+"${pids[@]}"}"; do
+    wait "${pid}" || failed=$((failed + 1))
+  done
+  pids=()
 }
 
 for stage in "${STAGES[@]}"; do
-  case "${stage}" in
-    scratch)
-      for seed in "${SEEDS[@]}"; do
-        for arch in "${ARCHS[@]}"; do
-          for condition in "${CONDITIONS[@]}"; do
-            # shellcheck disable=SC2086  # FLAGS values are intentionally split into separate flags
-            launch "scratch/${arch}/${condition}/seed_${seed}" --arch "${arch}" --seed "${seed}" ${FLAGS[${condition}]}
+  echo "--- stage ${stage} ---"
+  for seed in "${SEEDS[@]}"; do
+    for arch in "${ARCHS[@]}"; do
+      common=(--arch "${arch}" --seed "${seed}" --replay-checkpoint-threshold "${REPLAY_THRESHOLD}")
+      parent="checkpoints/scratch/${arch}/clean/seed_${seed}/${PARENT}"
+      case "${stage}" in
+        scratch)
+          for view in clean mask fog fog_mask; do
+            # shellcheck disable=SC2086  # the view flags are meant to split into words
+            launch "scratch/${arch}/${view}/seed_${seed}" "${common[@]}" ${VIEW_FLAGS[${view}]} \
+              --total-timesteps 15000000
           done
-        done
-      done
-      ;;
-    finetune)
-      for seed in "${SEEDS[@]}"; do
-        for arch in "${ARCHS[@]}"; do
-          parent_dir="checkpoints/scratch/${arch}/clean/seed_${seed}"
-          parent="${parent_dir}/${PARENT_CHECKPOINT}"
-          for condition in mask fog fog_mask; do
-            run="finetune/${arch}/clean_${PARENT_LABEL}_to_${condition}/seed_${seed}"
-            # Only fine-tune from a finished parent, whose checkpoints can no longer be rewritten.
-            if [[ ! -f "checkpoints/${run}/final.pt" && ! ( -f "${parent}" && -f "${parent_dir}/final.pt" ) ]]; then
-              echo "Cannot launch ${run}: parent ${parent} is missing or its run is unfinished"
-              failed=$((failed + 1))
-              continue
-            fi
+          ;;
+        curriculum)
+          for view in mask fog fog_mask; do
+            run="finetune/${arch}/clean_10.0M_to_${view}/seed_${seed}"
+            needs_parent "${run}" "${parent}" || continue
             # shellcheck disable=SC2086
-            launch "${run}" --arch "${arch}" --seed "${seed}" --init-from "${parent}" ${FLAGS[${condition}]}
+            launch "${run}" "${common[@]}" ${VIEW_FLAGS[${view}]} --init-from "${parent}" --total-timesteps 15000000
           done
-        done
-      done
-      ;;
-  esac
-  # Fine-tuning needs the clean scratch checkpoints, so each stage finishes before the next starts.
+          ;;
+        controls)
+          run="finetune/${arch}/clean_10.0M_to_fog_mask__ft15M/seed_${seed}"
+          if [[ "${arch}" == cnn || "${arch}" == lstm ]] && needs_parent "${run}" "${parent}"; then
+            launch "${run}" "${common[@]}" --use-fog --mask-enemy --init-from "${parent}" \
+              --total-timesteps 25000000 --run-tag ft15M
+          fi
+          ;;
+      esac
+    done
+  done
   finish_stage
 done
 
-echo "Launched ${launched}, skipped ${skipped} completed, failed ${failed}."
 if (( failed > 0 )); then
-  echo "Check the train.log files under ./logs/ for details."
+  echo "${failed} runs failed or could not start; see logs/<run>/train.log" >&2
   exit 1
 fi
-echo "All runs completed! Checkpoints saved in ./checkpoints/"
+echo "All runs finished; checkpoints are in ./checkpoints/"

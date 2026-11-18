@@ -61,6 +61,12 @@ def replay_sequences(agent, sequences, device, checkpoint_steps=32, checkpoint_t
 
 
 def update_policy(agent, optimizer, batch, args, device):
+    """One PPO update on a rollout batch: args.update_epochs passes over args.num_minibatches minibatches,
+    one optimizer step each (recurrent agents: whole sequences per minibatch, balanced by length).
+
+    Returns the batch's mean losses and diagnostics ("losses/...") and the number of optimizer steps taken
+    ("charts/optimizer_steps").
+    """
     sequences = batch.sequences
     offsets = np.cumsum([0] + [len(s) for s in sequences])
     old_logp = torch.cat([s.logprobs for s in sequences]).to(device)
@@ -80,12 +86,12 @@ def update_policy(agent, optimizer, batch, args, device):
     # Per-sequence views of the uploaded tensors, for recurrent replay.
     sequence_observations = [observations[offsets[i]:offsets[i+1]] for i in range(len(sequences))]
     sequence_actions = [actions[offsets[i]:offsets[i+1]] for i in range(len(sequences))]
-    totals = {key: torch.zeros((), device=device) for key in ("value_loss", "policy_loss", "entropy", "old_approx_kl", "approx_kl", "clipfrac")}
+    totals = {key: torch.zeros((), device=device)
+              for key in ("value_loss", "policy_loss", "entropy", "old_approx_kl", "approx_kl", "clipfrac")}
     samples = 0
     optimizer_steps = 0
 
     for _ in range(args.update_epochs):
-        epoch_kl, epoch_samples = torch.zeros((), device=device), 0
         if recurrent:
             # Balance real step counts while keeping every sequence whole.
             order = np.random.permutation(len(sequences)).tolist()
@@ -147,13 +153,9 @@ def update_policy(agent, optimizer, batch, args, device):
                 for key, value in metrics.items():
                     totals[key] += value * count
                 samples += count
-                epoch_kl += kl * count
-                epoch_samples += count
             torch.nn.utils.clip_grad_norm_(agent.parameters(), args.max_grad_norm)
             optimizer.step()
             optimizer_steps += 1
-        if args.target_kl is not None and epoch_kl / epoch_samples > args.target_kl:
-            break
 
     variance = returns.var(unbiased=False).item()
     explained = 1 - (returns-old_values).var(unbiased=False).item() / variance if variance else float("nan")
