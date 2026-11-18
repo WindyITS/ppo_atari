@@ -5,10 +5,12 @@
 # runs on CPU only, WORKERS processes per step.
 #
 # Steps, in order (script -> what it writes under results/ -> where the paper uses it):
-#   evaluation  evaluate_sweep.py, three sets -> evaluations/sweep_stochastic.jsonl and controls_stochastic.jsonl
-#               -> Table returns, Table controls, every return quoted
+#   evaluation  evaluate_sweep.py --set final and --set milestones -> evaluations/sweep_stochastic.jsonl;
+#               --set controls -> evaluations/controls_stochastic.jsonl -> Table returns, Table controls, every
+#               return quoted
 #   recordings  record_rollouts.py -> analysis/rollouts/<run>__final.npz + .json -> input of the next steps
-#   twins       random_control.py -> analysis/rollouts/<run>__final.random.npz -> the probes' untrained twins
+#   twins       random_control.py -> analysis/rollouts/<run>__final.random.npz (log: analysis/rollouts/
+#               random_control.jsonl) -> the probes' untrained twins
 #   probes      probe_memory.py -> analysis/probes.jsonl -> Figure memory (a), Table memory
 #   wipes       memory_interventions.py -> analysis/interventions/<run>__final.json
 #               -> Figure memory (b), Table memory, Table fog_memory (top)

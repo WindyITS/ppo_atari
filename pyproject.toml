@@ -1,7 +1,7 @@
 [project]
 name = "pong-rl"
 version = "0.1.0"
-description = "Code of the paper \"Hiding the Ball Is Not Enough: Shortcuts, Memory and Attention in Occluded Pong\": PPO agents (CNN, LSTM, attention + LSTM) on Atari Pong with occluded views"
+description = "Hiding the Ball Is Not Enough: PPO agents (CNN, LSTM, attention + LSTM) on Atari Pong with occluded views"
 readme = "README.md"
 authors = [
     { name = "Giulio Sighieri" },

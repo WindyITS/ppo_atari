@@ -1,31 +1,29 @@
-# Python-generated files
+# Python bytecode, packaging and tool caches
 __pycache__/
 *.py[oc]
 build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache/
+.ruff_cache/
 
-# Virtual environments
+# Virtual environment (created by uv sync)
 .venv
 
-# Local outputs of training and experiments, too large for the repository (see results/README.md):
-# checkpoints, training logs, and the raw result files results/ was copied from
+# Outputs of training and of the experiments, too large for git (see README.md and results/README.md):
+# trained models, training logs, and raw local copies of result files
 /checkpoints/
 /logs/
-/videos/
-/wandb/
 /evaluations/
 /analysis/
 
-# Raw rollout recordings of the experiments (the result files in results/ are tracked)
+# Raw game recordings written by scripts/record_rollouts.py (the result files derived from them are tracked)
 /results/analysis/rollouts/
 
-# Set-aside material
+# LaTeX build files are ignored by paper/.gitignore
+
+# Local material that is not part of the repository: set-aside files, personal notes, course presentation
 /archive/
-
-# Personal notes on paper
-personal_notes/
-
-# Slides and videos of the course presentation (kept out of the repository)
+/personal_notes/
 /presentation/

@@ -5,8 +5,9 @@ Figure `memory` (fig_memory.py).
 
 Sources (final models trained on Fog and Fog+Mask, on their training view):
 - return: results/evaluations/sweep_stochastic.jsonl, mean of the 30 evaluation games;
-- probe R^2: results/analysis/probes.jsonl (trained model and, where it has one, its untrained twin; for a model
-  without a twin): held-out R^2 of a linear probe for the hidden ball's height, 8 or more steps into the fog;
+- probe R^2: results/analysis/probes.jsonl, held-out R^2 of a linear probe for the hidden ball's height, 8 or
+  more steps into the fog, from the trained model ("trained") and from its untrained twin ("untrained"; "--" for
+  a model without a twin);
 - balls returned: results/analysis/interventions/*.json, share of 600 replayed flights returned with the memory
   untouched or wiped before the fog, at fog entry or 7 steps in.
 """

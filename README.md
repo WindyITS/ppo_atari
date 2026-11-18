@@ -1,329 +1,185 @@
-# Pong RL: Memory vs. Visual Shortcuts under Occlusion
+# Hiding the Ball Is Not Enough: Shortcuts, Memory and Attention in Occluded Pong
 
-Course project investigating whether a pixel-based PPO agent in Atari Pong (`ALE/Pong-v5`) tracks hidden ball state in its latent representations or relies on visual shortcuts (such as tracking the opponent's paddle) when the ball is occluded.
+**Giulio Sighieri, Giovanni Ciaramella, Ion Babin** · Bocconi University · course project for *Deep Learning for
+Computer Vision* · **Paper: [`paper/main.pdf`](paper/main.pdf)**
 
-![Wrapper Conditions](assets/four_states_grid.png)
+When does a visual agent remember an object it can no longer see? In Atari Pong the built-in opponent tracks
+the ball, so its paddle is a known shortcut for the ball's position. Without changing the game, we hide the ball
+in the agent's half of the court (a *fog*), the opponent's paddle (a *mask*), or both. We train three agents with
+PPO, a frame-stacking CNN, a CNN-LSTM and an LSTM fed only through spatial attention, either from scratch on a
+view or with a curriculum (first the clean view, then the occluded one), with three seeds each: 63 models. We
+then test what each trained agent uses by probing its state and by intervening on its input, memory and attention.
 
-## Project Structure
+![The four views of one game](results/figures/views.png)
+
+*The four views. The game is the same in all four; only the frame given to the agent changes. The line traces
+one flight of the ball: solid where the agent sees it, dashed where it does not.*
+
+## Main findings
+
+- **Hiding the ball is not enough.** Under fog, every agent needs the opponent's paddle, whatever its
+  architecture: all 18 models lose nearly every point when it is erased.
+- **Hiding both makes the recurrent agents depend on memory.** Wiping the LSTM's memory as the ball disappears
+  costs little under fog and most hits when the paddle is hidden too.
+- **Attention can be the way into memory.** In two of the four attention models that win the hardest view
+  (Fog+Mask), blocking attention to the visible ball is nearly as harmful as erasing it.
+- **Winning does not prove memory.** The memoryless CNN also wins the hardest view, while hitting most balls it
+  never sees in flight. The regularity of the rallies is the likely reason (not tested by making the rallies
+  irregular).
+
+An architecture tells what an agent can use, not what it does use.
+
+![Probes and memory wipes](results/figures/memory.png)
+
+*On Fog+Mask the hidden ball is stored, and used. (a) A linear probe decodes the hidden ball's height from the
+state of the LSTM and of the curriculum attention models far better than from an untrained twin of the same
+network fed the same frames; on Fog the twins do as well, because the ball can be read from the opponent's paddle.
+(b) Share of balls returned when the memory is wiped at different moments of a flight.*
+
+![Shifting the opponent's paddle](results/figures/shortcut.png)
+
+*The shortcut. Drawing the opponent's paddle 4 or 8 pixels away from its true position (the ball untouched)
+takes the hit rate of the models trained on Fog from 0.86-1.00 to 0.01-0.46 at the worst shift (b; scratch models
+shown). With the ball in full view (a), the same shift already costs the LSTM and attention agents part of their
+hit rate, by an amount that varies with the seed, while the CNN is unaffected.*
+
+## Repository layout
 
 ```text
-.
-├── assets/                 # Visualizations of the 4 wrapper states
-├── scripts/
-│   ├── evaluate_sweep.py   # Frozen evaluation of a whole sweep on every view (resumable, CPU workers)
-│   ├── fog_exposure.py     # How long the fog hides the ball and what still reveals it
-│   └── render_states.py    # Generates the 2x2 grid of wrapper screenshots
-├── src/pong_rl/
-│   ├── __init__.py
-│   ├── envs.py             # Environment factory (AtariPreprocessing + custom wrappers + FrameStack)
-│   ├── models.py           # CNN, CNN + LSTM and attention + LSTM Actor-Critics, exposing hidden states and attention
-│   ├── train.py            # CleanRL-based PPO training loop (feedforward or recurrent) with W&B tracking & checkpointing
-│   ├── rollouts.py         # Fixed-length rollouts (256 steps per game), episode reporting and GAE
-│   ├── ppo.py              # PPO update; recurrent agents replay whole sequences from saved memory
-│   └── wrappers.py         # Custom `FogWrapper` (agent half) and `EnemyMaskWrapper` (enemy paddle)
-├── pyproject.toml          # Project dependencies (managed with `uv`)
-└── run_all.sh              # Two-stage sweep: from scratch, then fine-tuning from the clean runs
+src/pong_rl/                  the Python package (installed by uv sync)
+  envs.py, wrappers.py          data: the Pong environment (Atari preprocessing) and the four views (occlusion wrappers)
+  models.py                     models: the three agents, by --arch name: cnn, lstm, attn_lstm_wide (the attention agent)
+  rollouts.py, ppo.py           training: fixed-length rollouts with advantages, PPO update (recurrent sequences replayed)
+  train.py                      training: one run, the `pong-rl` command
+  evaluate.py, metrics.py       evaluation: the frozen evaluation protocol, the `pong-eval` command; episode records
+  analysis/                     analysis tools: object positions and frame edits, game snapshots, an instrumented
+                                player that accepts interventions, recordings, a resumable parallel batch runner
+run_all.sh                    training: every model of the paper
+scripts/
+  evaluate_sweep.py             evaluation: every model on every view, 30 games each
+  record_rollouts.py, probe_memory.py, random_control.py, memory_interventions.py, view_interventions.py,
+  enemy_shift.py, commit_hold.py, attention_maps.py, attention_block.py, rally_regularity.py,
+  learning_curves.py, fog_exposure.py
+                                analyses: one script per experiment (each docstring says what it does and writes)
+  run_analyses.sh               every evaluation and analysis, in dependency order
+  paper_figures/                figures, tables and quoted numbers of the paper, drawn from results/ (make_all.py)
+results/                      result files, figures and tables of the paper (see results/README.md)
+paper/                        LaTeX sources and the compiled paper (main.pdf)
+tests/                        unit tests (pytest)
 ```
+
+[`results/README.md`](results/README.md) describes every result file, its fields and the script that writes it.
 
 ## Setup
 
-Install dependencies with [`uv`](https://docs.astral.sh/uv/):
+Requires [uv](https://docs.astral.sh/uv/), which also installs the right Python if needed:
 
 ```bash
-uv sync
+git clone https://github.com/WindyITS/ppo_atari.git && cd ppo_atari
+uv sync              # Python 3.13 (.python-version), the locked dependencies (uv.lock) and pytest
+uv run pytest -q     # the unit tests
 ```
 
-Run the tests (pytest is in the `dev` dependency group, installed by `uv sync`):
+- The Atari game comes with the pinned `ale-py` (0.12.1), which ships the Pong ROM: there is no separate ROM
+  download. The environment is `ALE/Pong-v5` without sticky actions, with gymnasium's standard Atari
+  preprocessing (`src/pong_rl/envs.py`).
+- Training uses a CUDA GPU when PyTorch finds one, else Apple's MPS, else the CPU. Evaluation and every analysis
+  run on the CPU.
+- `run_all.sh` needs bash 4.3 or newer (on macOS, `brew install bash`). Building the paper needs a LaTeX
+  distribution with `latexmk`.
+
+## Reproducing the paper
+
+The trained models (`checkpoints/`), the training logs (`logs/`) and the raw game recordings
+(`results/analysis/rollouts/`) are **not in the repository**: they are too large for git and are regenerated by the
+code. The repository holds every result file the paper reads, in `results/`.
+
+### 1. Figures, tables and the PDF from the shipped results (under a minute, no GPU)
 
 ```bash
-uv run pytest
+uv run python scripts/paper_figures/make_all.py              # results/figures/*.pdf/.png, results/tables/*.tex
+cd paper && latexmk -pdf -interaction=nonstopmode main.tex   # paper/main.pdf
 ```
 
-## Architectures
+`make_all.py` redraws every figure and table from `results/evaluations/` and `results/analysis/` and prints the
+numbers the text quotes but no figure or table shows. On the shipped files it reproduces the tracked figures and
+tables exactly. The paper includes them from `results/`.
 
-| `--arch` | Input per step | Memory | Reference |
+### 2. The analyses, from trained models
+
+```bash
+DRY_RUN=1 bash scripts/run_analyses.sh   # print the commands
+bash scripts/run_analyses.sh             # run them (CPU only; WORKERS=4 processes per step by default)
+uv run python scripts/paper_figures/make_all.py
+```
+
+This needs the checkpoints written by step 3 under `checkpoints/` (the final models, plus the milestones of the
+CNN and LSTM Fog+Mask runs and of the control runs for Table 6) and the training logs under `logs/` (for Figure 7).
+It runs, in order: the frozen evaluation, the recordings of the evaluation games, the untrained twins, the probes,
+the memory wipes, the paddle and ball edits, the paddle hold, the attention analyses, the rally regularity, the
+learning curves and the fog exposure (`STEPS="probes wipes"` selects steps). Every script appends to its output
+and skips the models already in it, so an interrupted run resumes; to recompute results that `results/` already
+holds, move `results/evaluations/` and `results/analysis/` out of the way first.
+
+### 3. Training every model
+
+```bash
+DRY_RUN=1 bash run_all.sh   # list the runs
+bash run_all.sh             # train them (MAX_PARALLEL=6 runs at a time by default)
+```
+
+Three stages, each run with the paper's settings (the `pong-rl` defaults) and seeds 1-3:
+
+| stage | runs | what each run does | checkpoint folder |
 |---|---|---|---|
-| `cnn` (default) | 4 stacked 84x84 frames | none beyond the 4 frames | CleanRL `ppo_atari.py` |
-| `lstm` | 1 84x84 frame | LSTM (128 units) over the whole episode | CleanRL `ppo_atari_lstm.py` |
-| `attn_lstm` | 1 84x84 frame | LSTM (128 units) that reads the frame through spatial attention | Mott et al. 2019, simplified |
-| `attn_lstm_wide` | 1 84x84 frame | the same, at the LSTM agent's size (the paper's attention agent) | size control of `attn_lstm` |
+| scratch | 36 = 3 agents x 4 views x 3 seeds | 15M steps from random weights | `checkpoints/scratch/<arch>/<view>/seed_<n>/` |
+| curriculum | 27 = 3 agents x 3 occluded views x 3 seeds | the clean scratch model at 10M steps, then 5M steps on the view | `checkpoints/finetune/<arch>/clean_10.0M_to_<view>/seed_<n>/` |
+| controls | 6 = CNN and LSTM x 3 seeds | the same start, then 15M steps on Fog+Mask (appendix, Table 6) | `checkpoints/finetune/<arch>/clean_10.0M_to_fog_mask__ft15M/seed_<n>/` |
 
-| `--arch` | Parameters | Image to LSTM |
-|---|---|---|
-| `cnn` | 1,687,719 | (no LSTM) whole frame flattened to 512 features |
-| `lstm` | 2,007,591 | whole frame flattened to 512 features |
-| `attn_lstm` | 225,959 | weighted read of the 7x7 conv map, 128 numbers |
-| `attn_lstm_wide` | 1,984,551 | weighted read of the 7x7 conv map (8 heads x 320), then a 512-unit ReLU layer |
+The 63 models of the paper are the `final.pt` of the scratch and curriculum runs. Each run also saves milestone
+checkpoints (`step_*.pt`) and logs to `logs/<same folder>/`. Rerunning the script skips finished runs and resumes
+interrupted ones from their newest milestone (`STAGES`, `ARCHS` and `SEEDS` select a subset).
 
-### Attention + LSTM (`attn_lstm`)
+## Where each figure and table comes from
 
-Based on Mott et al. (2019), *Towards Interpretable Reinforcement Learning Using Attention Augmented
-Agents*, simplified. Each step:
+Drawing scripts are in `scripts/paper_figures/`, result files in `results/`, experiment scripts in `scripts/`.
+Tables 1 and 2 (the views, the interventions) are written in LaTeX and use no data.
 
-1. The three Nature CNN convolutions turn the frame into a 7x7 map of 64 features (49 cells; no flatten
-   and no 512-unit dense layer). Two fixed channels add each cell's x and y position in [-1, 1].
-2. Each cell gives a key (32 numbers) and a value (64 numbers) per head; there are 2 heads.
-3. Each head's query comes from the previous LSTM output h(t-1), so memory decides where to look.
-4. A softmax over the 49 scores `q · k / sqrt(32)` gives each head's attention weights. Queries and keys
-   are layer-normalised per head first (query-key normalisation, no learned scale). Without it the scores
-   start near zero, the weights stay uniform and, in a supervised check, never became selective.
-5. The weighted sums of values, concatenated over heads (2 x 64 = 128), are the LSTM's only input.
-   Actor and critic read the LSTM output, as in `lstm`.
+| in the paper | drawn by | reads | written by |
+|---|---|---|---|
+| Fig. 1, the four views | `fig_views.py` | nothing: runs the game and the view wrappers | |
+| Fig. 2, the three agents | `fig_agents.py` | nothing: instantiates the models | |
+| Fig. 3, paddle shift | `fig_shortcut.py` | `analysis/enemy_shift.jsonl` | `enemy_shift.py` |
+| Fig. 4, probes and memory wipes | `fig_memory.py` | `analysis/probes.jsonl`, `analysis/interventions/`, `evaluations/sweep_stochastic.jsonl` | `record_rollouts.py`, `random_control.py`, `probe_memory.py`, `memory_interventions.py`, `evaluate_sweep.py` |
+| Fig. 5, attention on Fog+Mask | `fig_attention.py` | `analysis/attention_strip.npz`, `analysis/attention_maps_attn_lstm_wide.json`, `evaluations/sweep_stochastic.jsonl` | `attention_maps.py strip`, `attention_maps.py summary` |
+| Fig. 6, the CNN without the ball | `fig_cnn_blind.py` | `analysis/commit_hold.jsonl`, `analysis/rally_regularity.json`, `evaluations/sweep_stochastic.jsonl` | `commit_hold.py`, `rally_regularity.py` |
+| Fig. 7, learning Fog+Mask (appendix) | `fig_learning.py` | `analysis/learning_curves.json` | `learning_curves.py` (from `logs/`) |
+| Table 3, returns | `table_returns.py` | `evaluations/sweep_stochastic.jsonl` | `evaluate_sweep.py` |
+| Table 4, whole games with an edited frame | `table_interventions.py` | `analysis/view_interventions.jsonl` | `view_interventions.py` |
+| Table 5, three interventions per seed | `table_fog_memory.py` | `analysis/interventions/`, `analysis/commit_hold.jsonl` | `memory_interventions.py`, `commit_hold.py` |
+| Table 6, curriculum with the full budget (appendix) | `table_returns.py` | `evaluations/sweep_stochastic.jsonl`, `evaluations/controls_stochastic.jsonl` | `evaluate_sweep.py --set milestones`, `--set controls` |
+| Table 7, probes and wipes per model (appendix) | `table_memory.py` | as Fig. 4 | as Fig. 4 |
+| Table 8, the attention agent per model (appendix) | `table_attention.py` | `analysis/attention_maps_attn_lstm_wide.json`, `analysis/attention_block_controls.jsonl`, `evaluations/sweep_stochastic.jsonl` | `attention_maps.py summary`, `attention_block.py` |
+| numbers quoted in the text | `numbers_text.py`, `numbers_fog_exposure.py` | the files above, `evaluations/fog_exposure.jsonl` | `fog_exposure.py` |
 
-`AttentionLSTMAgent.get_states_and_attention` returns the weights, shaped `(steps * batch, 2, 49)`,
-with cells in row-major order (row = y, column = x), for analysing where the agent looks. Each cell of
-the 7x7 map summarises an overlapping 36x36-pixel patch, with centres 8 pixels apart. The model is much
-smaller than the other two because it drops the 3136-to-512 dense layer; keep this in mind when comparing.
+Figures are written to `results/figures/<name>.pdf` (included by LaTeX) and `.png`, tables to
+`results/tables/<name>.tex`.
 
-### Wide attention + LSTM (`attn_lstm_wide`), the paper's attention agent
-
-The same design with more attention capacity, so that it has about as many parameters as `lstm` (1.98M
-against 2.01M) and the same 128-unit memory: 8 heads, keys of 64 numbers, values of 320 numbers with a ReLU
-(without it, linear values, the weighted mean and a linear layer would collapse into one linear map), and a
-512-unit ReLU layer between the readout (8 x 320 = 2,560 numbers) and the LSTM. Since 2026-11-13 the paper
-uses only this attention agent; `attn_lstm` stays in the code and in the research report's history.
-
-All three use the same Nature CNN convolutions, PPO hyperparameters and collection rule.
-Each batch, **16 games** each play **256 steps** (`--num-envs`, `--num-steps`), 4,096 steps in total, all with
-the same frozen policy; then the PPO update runs. A game that ends inside a rollout is reset immediately
-(memory too) and keeps playing. Memory otherwise continues across points and across updates.
-
-The batch is cut into sequences at game ends only, so a sequence is at most 256 steps long and usually
-spans several points. The CNN shuffles single steps into minibatches. Both recurrent agents (`lstm`,
-`attn_lstm`) replay each sequence in order from its saved starting memory, with gradients over the whole
-sequence. Recurrent minibatches group whole sequences, balanced by step count, and pad them with padding
-masked out of the loss.
-
-Replay retains activations for batches of up to 2048 padded steps. Larger batches use
-activation checkpointing to recompute 32-step chunks and reduce accelerator memory use;
-those compute chunks do not detach memory or truncate gradients within a sequence.
-
-All architectures use four PPO epochs with four minibatches per epoch (16 optimizer steps per batch).
-Losses are weighted by actual step counts, and advantages are normalized over the batch. GAE continues
-across scoring points. A true game end has zero bootstrap value; a timeout uses the final observation and
-pre-reset memory; the end of a rollout bootstraps from the current observation and memory.
-
-The timestep target is a **soft aggregate environment-step budget**: the last batch is always completed,
-so the actual count can exceed the target by less than one batch. Learning-rate annealing uses actual
-collected steps. W&B and checkpoints record actual steps and update counts; W&B also records batch
-steps, points, sequences, game endings and budget overshoot.
-
-## Running Training
-
-### Single Run
+## Training or evaluating one model by hand
 
 ```bash
-# 1. Baseline (Fog OFF, Enemy Mask OFF)
-uv run pong-rl --seed 1
+# LSTM agent from scratch on Fog+Mask, seed 1 (15M steps) -> checkpoints/scratch/lstm/fog_mask/seed_1/
+uv run pong-rl --arch lstm --use-fog --mask-enemy --seed 1
 
-# 2. Enemy paddle masked
-uv run pong-rl --mask-enemy --seed 1
+# Curriculum: the attention agent's clean model at 10M steps, then 5M steps on Fog+Mask
+#   -> checkpoints/finetune/attn_lstm_wide/clean_10.0M_to_fog_mask/seed_1/
+uv run pong-rl --arch attn_lstm_wide --use-fog --mask-enemy --seed 1 \
+    --init-from checkpoints/scratch/attn_lstm_wide/clean/seed_1/step_10.0M.pt
 
-# 3. Fog on agent's half of the court
-uv run pong-rl --use-fog --seed 1
-
-# 4. Both Fog and Enemy Mask enabled
-uv run pong-rl --use-fog --mask-enemy --seed 1
+# Frozen evaluation: 30 games from game seed 10000 on the model's training view (the paper's protocol)
+uv run pong-eval checkpoints/scratch/lstm/fog_mask/seed_1/final.pt --output evaluations/lstm_fog_mask_seed_1.json
 ```
 
-Add `--arch lstm` (CNN + LSTM) or `--arch attn_lstm` (attention + LSTM) to any of the commands above.
-
-Useful flags:
-- `--total-timesteps 15000000` (default: `15_000_000`, matching the last checkpoint milestone)
-- `--init-from PATH` (fine-tune from a checkpoint; see [Fine-tuning](#fine-tuning))
-- `--num-envs 16`, `--num-steps 256` (games played side by side, and steps each game plays per batch)
-- `--update-epochs 4`, `--num-minibatches 4` (PPO epochs, and minibatches per epoch)
-- `--target-kl 0.015` (optional: skip a batch's remaining epochs once an epoch's mean approximate KL exceeds it)
-- `--learning-rate`: initial learning rate, linearly annealed. Default: 0.001 for every architecture (the first sweep)
-- `--ent-coef 0.02` (entropy bonus coefficient)
-- `--no-track` (disable Weights & Biases logging for quick local testing)
-- `--parallel-envs` (one CPU process per game; faster collection for a single job; uses more host memory)
-- `--replay-checkpoint-threshold 2048` (retain activations for small replay batches; `0` always recomputes to save memory)
-- `--report-window-steps 500000` (report episodes ending in the latest 500,000 aggregate environment steps)
-
-### Training performance
-
-Use `--parallel-envs` for a single GPU training job to collect games in separate CPU
-processes. Leave it off when running many simultaneous jobs unless CPU and RAM allow
-one worker per environment per job. A single job alternates between collecting (GPU mostly
-idle) and updating; running several jobs at once is what keeps the GPU busy. Small recurrent replay batches retain activations;
-`--replay-checkpoint-threshold 0` restores always-on activation recomputation when memory
-is limited. Both paths preserve gradients within each collected sequence and the same PPO optimizer groups.
-Training logs and W&B report collection and update times separately.
-
-Run a short benchmark without W&B, checkpoints, or changing existing runs:
-
-```bash
-uv run python scripts/benchmark_training.py --parallel-envs --arch attn_lstm --gpu-util
-uv run python scripts/benchmark_training.py --replay-checkpoint-threshold 0
-```
-
-The first two iterations are excluded from benchmark summaries. Compare identical
-settings and avoid running other GPU workloads during measurements.
-
-### Training reports
-
-`charts/window/*` uses the interval `(max(start, global_step - report_window_steps), global_step]`,
-where `start` is 0 from scratch and the parent's step when fine-tuning.
-An episode belongs to a window according to its **end step**; its return and length cover the whole
-episode, including any part before that window. The window reports its bounds, warm-up coverage,
-episode count, mean return, mean episode length, completed games, wins, losses, draws, and timeouts.
-Ongoing episodes are not included, so compare episode counts and lengths alongside the averages.
-An empty window has undefined averages (`null`), rather than a misleading zero score.
-
-Next to each run's `episodes_<time>.jsonl`, `updates_<time>.jsonl` has one row per PPO update: step,
-batch shape, points and game endings, learning rate, collection and update seconds, and the PPO
-diagnostics (`losses/approx_kl`, `losses/clipfrac`, `losses/explained_variance`, ...; non-finite values
-are written as `null`).
-
-`completed_win_rate = wins / completed_games`, including draws in the denominator and excluding
-timeouts. When no games completed, that rate is undefined. `positive_return_fraction` counts every
-positive-return episode, including timeouts, and is explicitly **not** a win rate. If both termination
-and truncation flags are true, genuine game termination takes precedence.
-
-Every episode is also written to `logs/<run folder>/episodes_<start time>.jsonl` (same folders as the
-checkpoints below), with its exact end flags, outcome, return, length, training seed and condition. Raw W&B `charts/episodic_return` remains available;
-it describes a changing training policy, not a frozen-model evaluation.
-
-These logging changes apply to newly started processes. Existing training jobs keep their loaded
-code. Historical return/length logs cannot reliably recover true wins versus timeouts; do not infer
-those outcomes solely from an episode's length.
-
-### Checkpoints during training
-
-Snapshots are taken at **0, 1M, 2M, 3M, 4M, 5M, 7.5M, 10M, 11M, 12M, 13M, 14M and 15M aggregate
-environment steps**; milestones beyond `--total-timesteps` are not requested. A from-scratch run saves its untrained
-weights at 0. Each snapshot is saved after the first PPO update that reaches or passes
-its milestone (batches are never cut short), so its actual step count can be above the
-filename's milestone. If one batch crosses multiple milestones, those files hold the same weights.
-
-Each run has its own folder, `checkpoints/<scratch|finetune>/<arch>/<condition>/seed_<n>/`, where the
-condition is `clean`, `mask`, `fog` or `fog_mask`. A fine-tune's folder also names its parent
-checkpoint, e.g. `clean_10.0M_to_fog`, so fine-tunes from different parents never share files:
-
-```text
-checkpoints/
-├── scratch/lstm/fog_mask/seed_1/
-│   ├── step_00.0M.pt  step_01.0M.pt  ...  step_10.0M.pt  ...  step_15.0M.pt
-│   └── final.pt
-└── finetune/lstm/clean_10.0M_to_fog_mask/seed_1/
-    ├── step_10.0M.pt   # the parent's weights, before fine-tuning
-    ├── step_11.0M.pt  ...  step_15.0M.pt
-    └── final.pt
-```
-
-Each file records `checkpoint_step` (requested milestone), `global_step` (actual experience), `updates`,
-`optimizer_steps`, `run`, `kind`, `start_step` and `steps_since_start` (experience gathered by this run
-itself), and for fine-tunes `init_from` (parent path, hash, condition and step). In a fine-tune, `updates`
-and `optimizer_steps` count from its own start while `global_step` continues from the parent. Its first
-file (`step_10.0M.pt`, `steps_since_start = 0`) holds the parent's weights but records the fine-tune's
-condition, so evaluating it is a zero-shot test of the clean model on that condition; filter on
-`kind` and `steps_since_start` when grouping checkpoints by condition. `final.pt` is the end-of-training model; with a budget that ends on a milestone it
-holds the same weights as the last snapshot, and it marks the run as complete. Snapshots are written
-atomically and uploaded to W&B when tracking is enabled. `--no-save-model` disables all saves.
-All these files work with `pong-eval`.
-
-### Fine-tuning
-
-```bash
-uv run pong-rl --arch lstm --use-fog --mask-enemy --seed 1 \
-  --init-from checkpoints/scratch/lstm/clean/seed_1/step_10.0M.pt
-```
-
-Fine-tuning loads all weights from a checkpoint of the same architecture and trains on the new
-condition with a fresh Adam optimizer, using the same hyperparameters as training from scratch. The
-step count continues from the parent (about 10M to 15M), so fine-tuned and from-scratch runs share one
-step axis and the same total experience at 15M. W&B also logs `charts/steps_since_start`, the
-experience gathered under the new condition, and SPS counts only this run's own steps. The learning rate restarts at its base value and
-anneals to zero over the fine-tune's own steps. Note that a 10M snapshot from a 15M run was taken
-while its learning rate was still decaying, unlike a model trained with a 10M budget.
-
-### Evaluate saved models
-
-Where every result of the project lives (checkpoints, evaluations, analyses, archive): `docs/data.md`.
-
-```bash
-# Evaluate every final model (scratch and fine-tuned) with the same 20 seeds and sampling policy:
-uv run pong-eval checkpoints/*/*/*/seed_*/final.pt --episodes 20 --seed 10000 \
-  --policy stochastic --device cpu --output my_evaluation.json
-
-# Optional alternative protocol: always choose the most probable action.
-uv run pong-eval checkpoints/scratch/cnn/fog_mask/seed_1/final.pt --policy greedy
-```
-
-`--view clean|mask|fog|fog_mask` plays every checkpoint on that view instead of its own (`--view own`, the
-default). Reports record both: `use_fog`/`mask_enemy`/`eval_view` for the view played and
-`train_use_fog`/`train_mask_enemy`/`train_view` for the view the model was trained on.
-
-To evaluate a whole sweep on every view (the frozen evaluation in `docs/analysis_plan.md`):
-
-```bash
-# cnn + lstm: scratch finals, fine-tune finals and the clean 10M parents, each on all 4 views,
-# 30 games (seeds 10000-10029), sampling policy, 4 CPU processes -> evaluations/sweep_stochastic.jsonl
-uv run python scripts/evaluate_sweep.py
-uv run python scripts/evaluate_sweep.py --policy greedy --roles scratch --views own   # greedy check
-uv run python scripts/evaluate_sweep.py --archs attn_lstm attn_lstm_wide --dry-run   # list the jobs only
-# Fine-tune vs scratch after the same k = 0..5M steps on the target view (mask, fog, fog_mask), own view:
-# scratch step_00.0M..step_05.0M against fine-tune step_10.0M..step_15.0M (step_10.0M = the parent's weights)
-uv run python scripts/evaluate_sweep.py --equal-steps
-```
-
-How long the fog hides the ball, and what still gives its position away: `scripts/fog_exposure.py` replays
-the evaluation's games of the fog / fog_mask scratch finals on their own view while reading the clean screen
-(`make_env(..., tap_clean_frame=True)`), and reports per checkpoint the hidden stretches of the ball (incoming
-vs outgoing), the share of hidden steps on which a 4-frame stack holds no ball, and how closely each paddle's
-height follows the hidden ball's (`evaluations/fog_exposure.jsonl`, with per-step traces).
-
-```bash
-uv run python scripts/fog_exposure.py      # 30 games per checkpoint, 4 CPU processes, a few minutes
-```
-
-It writes one JSON line per (checkpoint, view) as soon as it finishes; rerunning with the same output
-skips the jobs already there (same checkpoint bytes, view and protocol), so an interrupted run resumes.
-Before any game it checks every checkpoint against its folder (architecture, training view, scratch or
-fine-tune, the fine-tune's recorded parent hash) and stops on a mismatch. A killed worker or SIGTERM stops the
-run cleanly; rerun the same command to resume. Greedy caveat: with sticky actions off, a game's start depends
-only on the reset no-op count, and seeds 10000-10029 give 19 distinct counts, so greedy games repeat
-(effective n = 19); stochastic evaluation is unaffected.
-
-Evaluation freezes the weights (`eval` and inference mode), restores each checkpoint's architecture
-and visibility condition (unless `--view` overrides it), and uses four input frames for `cnn`
-and one for the recurrent agents. Each episode
-resets the environment to `seed + episode_index` and clears recurrent memory after either completion or timeout.
-Stochastic evaluation resets a separate CPU action generator to that episode's seed, independently
-of model initialization. Use the same episode count, seed, policy and device for comparisons;
-shared seeds do not promise bitwise identical results across devices or software versions.
-
-The existing Atari time limit is preserved and recorded in the report. The JSON contains separate
-completed wins/losses/draws and timeouts, the completed-game win-rate denominator, every episode's
-score/length/end flags, checkpoint hashes, and the evaluation protocol. Report output cannot alias
-an input checkpoint. It is saved atomically after each checkpoint, with `complete: false` until all
-requested models have been evaluated. CPU is the default so evaluation can run alongside training
-without using its GPU, though it still consumes CPU resources.
-
-The checkpoint evaluator also works with the current sweep's existing saved models; no training
-restart or change to the optimizer, learning-rate schedule, or training time limit is required.
-
-### Full Experiment Sweep
-
-`run_all.sh` runs two stages (bash 4.3 or newer):
-
-1. **scratch**: every architecture × condition (`clean`, `mask`, `fog`, `fog_mask`) × seed, to 15M steps.
-2. **finetune**: each finished clean scratch run's `step_10.0M.pt`, fine-tuned on `mask`, `fog` and
-   `fog_mask` to 15M (another parent milestone: `PARENT_CHECKPOINT=step_05.0M.pt`).
-
-Defaults: `ARCHS="cnn lstm attn_lstm"`, `SEEDS="1 2 3"`, 8 parallel jobs, i.e. 36 scratch and 27 fine-tuning runs.
-Fine-tuning starts after every scratch run has finished, and only from parents whose run completed.
-Runs whose `final.pt` exists are skipped, so rerunning the script resumes an interrupted sweep; an
-unfinished run's checkpoint and log folders are first moved aside to `<folder>.aborted_<time>`.
-Runs finished with older code (rally-based batches) are skipped too, and fine-tunes would start from
-their checkpoints (`pong-rl` prints a warning); move old `checkpoints/` and `logs/` aside before a fresh sweep.
-
-```bash
-bash run_all.sh                        # both stages
-STAGES=scratch bash run_all.sh         # only stage 1 (or STAGES=finetune)
-ARCHS=lstm SEEDS="1" bash run_all.sh   # a subset
-MAX_PARALLEL=6 bash run_all.sh         # at most 6 simultaneous jobs
-```
-
-Each run's console output goes to `logs/<run folder>/train.log`, next to its episode log.
+`uv run pong-rl --help` and `uv run pong-eval --help` list every option; `--view` evaluates a model on another
+view. Each analysis script accepts a subset of models (for example
+`uv run python scripts/record_rollouts.py --runs scratch/lstm/fog_mask/seed_1`); see `--help` and its docstring.

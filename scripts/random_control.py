@@ -10,7 +10,8 @@ seed --init-seed), which carries its own memory across steps exactly as the trai
 is what the probes read from the trained model: [h, c] for the LSTM and the attention agent, the 512 features
 of the last hidden layer for the CNN. It is saved next to the recording as <name>.random.npz, one row per
 recorded step (key "memory"); scripts/probe_memory.py then probes it as the input "random".
-Recordings that already have a twin are skipped; a log line per twin goes to --output.
+Recordings that already have a twin are skipped; a log line per twin goes to --output (default
+results/analysis/rollouts/random_control.jsonl, next to the recordings and like them kept out of git).
 """
 
 import argparse
