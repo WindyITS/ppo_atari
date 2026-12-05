@@ -20,6 +20,16 @@
 \setlength{\parskip}{0.385em plus 0.05em minus 0.05em}
 \raggedbottom % no stretched gaps: columns may end a little short instead
 \setlist{topsep=0.3em, itemsep=0.4em, parsep=0pt}
+% Let TeX set a justified paragraph one line shorter when its normal spacing limits allow it (no wording is
+% changed): this removes last lines of one or two words. Ragged-right text (table cells) is left alone.
+\AddToHook{para/begin}{\ifdim\gluestretch\rightskip=0pt \looseness=-1 \fi}
+% Less white space around figures and tables (the template's defaults are 20pt, 12pt and 12pt).
+\setlength{\textfloatsep}{14pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{14pt plus 2pt minus 2pt}
+\setlength{\floatsep}{9pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\intextsep}{9pt plus 2pt minus 2pt}
+\captionsetup{skip=8pt} % default 10pt
 
 \definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
 \usepackage[pagebackref,breaklinks,colorlinks,allcolors=cvprblue]{hyperref}

@@ -2,21 +2,22 @@
 \label{sec:conclusion}
 
 We hid the ball, its visible proxy, or both, and tested what trained agents use to play. Hiding the ball
-is not enough to make them depend on memory: under fog every agent, with or without a memory, needs the
+is not enough to make them depend on memory: under fog every agent, with or without memory, needs the
 opponent's paddle. When the paddle is hidden too, the recurrent agents depend on a stored ball: wiping their
-state as the ball disappears makes them miss. In two of four attention models, attention is the main way into this memory. The agent without memory still wins, and the regularity of the rallies is the likely reason.
+state as the ball disappears makes them miss. In two of the four attention models that win this view, attention is the main way into this memory. The memoryless agent still wins, likely through the regularity of the rallies.
 
-These results answer our expectations. The \lstm{} follows the cheapest cue: it depends on its memory mainly
+Compared with our expectations, the \lstm{} follows the cheapest cue: it depends on its memory mainly
 when no visible cue is left. The \attn{} agent remembers what it looked at, but attention is not always the
 only way into its memory. The \cnn{}, expected to lose \fogmask{}, wins it.
 
 Two lessons apply beyond Pong. An architecture tells what an agent can use, not what it does use:
-whether it relies on memory has to be tested by intervening on it, not inferred from its design or from
-its return. And a probe must be compared with an untrained network on the same
+whether it relies on memory must be tested by intervening on it, not inferred from its design or its return. And a probe must be compared with an untrained network on the same
 input: without this control, every \fog{} agent would appear to remember the ball.
 
 \noindent\textbf{Limitations.} We study one game with a deterministic opponent and three seeds per
-configuration, so counts such as ``two of four models'' describe these models, not a population. We do not
+configuration, so counts such as ``two of four models'' describe these models, not a population. All agents share one set of PPO hyperparameters, not tuned per
+agent. The attention block can leak through neighbouring cells, so it may underestimate how much an agent
+relies on attention. We do not
 know why the attention agent needs the curriculum to learn \fogmask{} reliably.
 
 \noindent\textbf{Future work.} A game where rallies cannot repeat, for example with a stochastic opponent,

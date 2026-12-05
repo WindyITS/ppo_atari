@@ -8,7 +8,7 @@ attention. Hiding the ball is not enough to make agents depend on memory: under 
 the opponent's paddle and lose nearly every point without it. Some recurrent models also use
 the ball they saw, but none can play without the paddle. With the paddle hidden too, the recurrent agents
 depend on a stored ball: wiping their memory as the ball disappears makes them miss. In
-two of four attention models, blocking attention to the visible ball is nearly as harmful as erasing it. Yet
+two of the four attention models that win this view, blocking attention to the visible ball is nearly as harmful as erasing it. Yet
 the memoryless CNN also wins this view, most likely by exploiting the regularity of the rallies. An
 architecture tells what an agent can use, not what it does use, and a high score under occlusion is not
 evidence of memory. Code:

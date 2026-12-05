@@ -83,7 +83,7 @@ def panel_blind(ax):
     handles = [Line2D([], [], ls="none", marker="o", ms=3.0, color=CONTROL, mec="none"),
                Line2D([], [], ls="none", marker="o", ms=3.4, color=INK_2, mec="none")]
     # above the axes, so it cannot sit on the rows
-    ax.legend(handles, ["control", "ball erased"], loc="lower left", bbox_to_anchor=(0.12, 1.0), ncol=2,
+    ax.legend(handles, ["untouched", "ball erased"], loc="lower left", bbox_to_anchor=(0.12, 1.0), ncol=2,
               columnspacing=0.8, handletextpad=0.1, borderaxespad=0.15, fontsize=7)
     panel_tag(ax, "a")
 

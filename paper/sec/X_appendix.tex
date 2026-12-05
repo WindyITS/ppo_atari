@@ -35,9 +35,11 @@
 \begin{table}[H]
     \centering
     \footnotesize
+    \setlength{\tabcolsep}{4.2pt}
     \input{../results/tables/table_attention}
     \caption{\textbf{The \attn{} agent on \fogmask{}, per model} (\cref{fig:attention}). Ball head: weight
     on the cells around the ball before and inside the fog (uniform: 0.18). Hit rates over 200 replayed
-    flights. Memory error: mean absolute error of the probe for the hidden ball's height.}
+    flights. Attention removed: attention the block takes away, averaged over heads and over the blocked
+    steps. Memory error: mean absolute error of the probe for the hidden ball's height.}
     \label{tab:attention}
 \end{table}

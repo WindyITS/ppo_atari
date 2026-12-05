@@ -12,8 +12,10 @@ Sources (attention agent, final models trained on Fog+Mask, on their training vi
 - balls returned and memory error: results/analysis/attention_block_controls.jsonl, 200 incoming flights
   replayed from a snapshot under each branch: control; the ball's cells removed from every head's attention
   while the ball is visible before the fog (ball blocked); the same attention mass removed elsewhere (matched
-  block); the ball erased from the frames. Memory error = mean absolute error (px) of a linear probe of the
-  hidden ball's height from the LSTM state, over the steps the ball is hidden.
+  block); the ball erased from the frames. Attention removed = the attention the ball block and the matched
+  block take away (`removed_attention`), averaged over heads and over the blocked steps. Memory error = mean
+  absolute error (px) of a linear probe of the hidden ball's height from the LSTM state, over the steps the
+  ball is hidden.
 """
 
 from load import (
@@ -44,22 +46,23 @@ def main() -> None:
             block[model_of(r["run"])] = r["branches"]
     models = sorted((m for m in block if m[2] == "fog_mask"), key=lambda m: (m[1] != "scratch", m[3]))
 
-    lines = [r"\begin{tabular}{@{}l r cc cccc cc@{}}", r"\toprule",
+    lines = [r"\begin{tabular}{@{}l r cc cccc cc cc@{}}", r"\toprule",
              (r" & & \multicolumn{2}{c}{ball head on ball} & \multicolumn{4}{c}{balls returned} "
-              r"& \multicolumn{2}{c}{memory error (px)} \\"),
-             r"\cmidrule(lr){3-4}\cmidrule(lr){5-8}\cmidrule(l){9-10}",
-             (r"Attn on Fog+Mask & return & before & inside & control & ball blocked & matched block & ball erased "
-              r"& control & ball blocked \\"), r"\midrule"]
+              r"& \multicolumn{2}{c}{attention removed} & \multicolumn{2}{c}{memory error (px)} \\"),
+             r"\cmidrule(lr){3-4}\cmidrule(lr){5-8}\cmidrule(lr){9-10}\cmidrule(l){11-12}",
+             (r"Attn on Fog+Mask & return & before & inside & untouched & ball blocked & matched block & ball erased "
+              r"& ball & matched & untouched & ball blocked \\"), r"\midrule"]
     for m in models:
         _, kind, _, seed = m
         row = att[m]
         _, curve = head_curve(row, "ball", *BEFORE)
         before, inside = curve[window(row["steps"], *BEFORE)].mean(), curve[window(row["steps"], *INSIDE)].mean()
         returned = [f(block[m][b]["return_rate"]) for b in BRANCHES]
+        removed = [f(block[m][b]["removed_attention"]) for b in ("block_ball", "block_matched")]
         error = [f(block[m][b]["probe_mae"], 1) for b in ("control", "block_ball")]
         name = f"{'scratch' if kind == 'scratch' else 'curriculum'} s{seed}"
         lines.append(f"{name} & ${ret[m][0]:+.1f}$ & {f(before)} & {f(inside)} & " + " & ".join(returned)
-                     + " & " + " & ".join(error) + r" \\")
+                     + " & " + " & ".join(removed) + " & " + " & ".join(error) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}"]
     write_table("table_attention", lines)
 

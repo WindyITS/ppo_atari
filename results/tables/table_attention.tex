@@ -1,14 +1,14 @@
-\begin{tabular}{@{}l r cc cccc cc@{}}
+\begin{tabular}{@{}l r cc cccc cc cc@{}}
 \toprule
- & & \multicolumn{2}{c}{ball head on ball} & \multicolumn{4}{c}{balls returned} & \multicolumn{2}{c}{memory error (px)} \\
-\cmidrule(lr){3-4}\cmidrule(lr){5-8}\cmidrule(l){9-10}
-Attn on Fog+Mask & return & before & inside & control & ball blocked & matched block & ball erased & control & ball blocked \\
+ & & \multicolumn{2}{c}{ball head on ball} & \multicolumn{4}{c}{balls returned} & \multicolumn{2}{c}{attention removed} & \multicolumn{2}{c}{memory error (px)} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-8}\cmidrule(lr){9-10}\cmidrule(l){11-12}
+Attn on Fog+Mask & return & before & inside & untouched & ball blocked & matched block & ball erased & ball & matched & untouched & ball blocked \\
 \midrule
-scratch s1 & $+19.5$ & 0.83 & 0.02 & 0.98 & 0.32 & 0.96 & 0.15 & 1.2 & 13.2 \\
-scratch s2 & $-11.1$ & 0.12 & 0.09 & 0.83 & 0.82 & 0.22 & 0.14 & 5.4 & 5.8 \\
-scratch s3 & $-4.2$ & 0.68 & 0.19 & 0.76 & 0.37 & 0.53 & 0.12 & 4.3 & 19.1 \\
-curriculum s1 & $+18.1$ & 0.91 & 0.01 & 1.00 & 0.95 & 1.00 & 0.05 & 0.8 & 11.4 \\
-curriculum s2 & $+20.6$ & 0.97 & 0.26 & 1.00 & 0.21 & 1.00 & 0.11 & 0.7 & 14.6 \\
-curriculum s3 & $+19.1$ & 0.40 & 0.00 & 0.98 & 0.89 & 0.76 & 0.11 & 1.0 & 5.8 \\
+scratch s1 & $+19.5$ & 0.83 & 0.02 & 0.98 & 0.32 & 0.96 & 0.15 & 0.22 & 0.22 & 1.2 & 13.2 \\
+scratch s2 & $-11.1$ & 0.12 & 0.09 & 0.83 & 0.82 & 0.22 & 0.14 & 0.05 & 0.21 & 5.4 & 5.8 \\
+scratch s3 & $-4.2$ & 0.68 & 0.19 & 0.76 & 0.37 & 0.53 & 0.12 & 0.32 & 0.30 & 4.3 & 19.1 \\
+curriculum s1 & $+18.1$ & 0.91 & 0.01 & 1.00 & 0.95 & 1.00 & 0.05 & 0.42 & 0.13 & 0.8 & 11.4 \\
+curriculum s2 & $+20.6$ & 0.97 & 0.26 & 1.00 & 0.21 & 1.00 & 0.11 & 0.23 & 0.23 & 0.7 & 14.6 \\
+curriculum s3 & $+19.1$ & 0.40 & 0.00 & 0.98 & 0.89 & 0.76 & 0.11 & 0.12 & 0.24 & 1.0 & 5.8 \\
 \bottomrule
 \end{tabular}

@@ -41,7 +41,7 @@ def main() -> None:
 
     lines = [r"\begin{tabular}{@{}llrrrr@{}}", r"\toprule",
              r" & & & \multicolumn{2}{c}{Opp.\ paddle} & Ball \\", r"\cmidrule(lr){4-5}",
-             r"View & Agent & Plain & mirrored & erased & erased \\", r"\midrule"]
+             r"View & Agent & untouched & mirrored & erased & erased \\", r"\midrule"]
     for i, (view, kind, label) in enumerate(BLOCKS):
         if i:
             lines.append(r"\addlinespace")

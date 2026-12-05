@@ -6,14 +6,14 @@ Environment~\cite{bellemare2013arcade}.
 
 \noindent\textbf{Environment.} Standard Atari preprocessing: each action is repeated for 4 frames, and frames
 are converted to grayscale and resized to $84\times84$. A game starts with 1 to 30 idle frames and ends when one player reaches 21 points. Sticky
-actions are off, so the game is deterministic given its seed and the agent's actions. The
-\emph{return} of a game is points won minus points lost, from $-21$ to $+21$.
+actions are off, so the game is deterministic given its seed and the agent's actions. The actions are sampled from the agent's policy, in training, in evaluation and in the
+replays. The \emph{return} of a game is points won minus points lost, from $-21$ to $+21$.
 
 \noindent\textbf{Training data.} Each model learns from the 15M agent steps (60M game frames) it plays
 itself.
 
 \noindent\textbf{Evaluation data.} Each final model plays 30 games on its view, with game seeds shared by
 all models. These games give the mean return (\cref{tab:returns}). They are also recorded, 400 to 1{,}500
-flights per model, with the agent's states and attention weights and the true positions of ball and
-paddles, read from the frame before occlusion: this is the data for the probes. Finally, flights are
-replayed for the interventions: 600 per model for the memory wipes, about 200 for the others.
+flights per model. At every step we save the agent's internal state, its attention weights (\attn{} only),
+and the true positions of the ball and both paddles, read from the original frame before the view hides
+anything. The probes use these recordings. Last, flights are replayed for the interventions: 600 per model for memory wipes, about 200 for the others.
